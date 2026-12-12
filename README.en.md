@@ -55,24 +55,24 @@ AdrianServe ships a luminous **React 19 + WebGL2 Liquid Glass Console** directly
     <td width="50%" align="center">
       <img src="docs/assets/ui-onboarding.png" alt="5-Step Onboarding Wizard" width="100%" />
       <br />
-      <sub><b>5-Step Onboarding Wizard</b>: Hardware scan, mirror latency probing, and engine-matched performance presets</sub>
+      <sub><b>5-Step Onboarding Wizard</b>: Hardware probe, multi-stream download setup, local engine/weight auto-scan, and engine+RAM matched presets</sub>
     </td>
     <td width="50%" align="center">
       <img src="docs/assets/ui-tuning.png" alt="Engine-Aware Tuning Lab - Strata CUDA MoE" width="100%" />
       <br />
-      <sub><b>Engine-Aware Tuning · Strata CUDA MoE</b>: Dedicated 16K–32K–128K+ presets and live MoE active-VRAM estimation</sub>
+      <sub><b>Engine-Aware Tuning · Strata CUDA MoE</b>: DS-Flash hybrid 256K presets with VRAM + system RAM pool modeling</sub>
     </td>
   </tr>
   <tr>
     <td width="50%" align="center">
-      <img src="docs/assets/ui-models.png" alt="7-Engine Matrix & Model Hub" width="100%" />
+      <img src="docs/assets/ui-models.png" alt="Model Hub & Local Auto-Scan" width="100%" />
       <br />
-      <sub><b>7-Engine Matrix & Model Hub</b>: Built-in engines, custom endpoints, and 3-source search (HF / HF-Mirror / ModelScope)</sub>
+      <sub><b>Model Hub & Auto-Scan</b>: 1-click cache auto-discovery (Ollama / LM Studio / HF / MS / Strata), manual path bind, and 3-source search</sub>
     </td>
     <td width="50%" align="center">
-      <img src="docs/assets/ui-tuning-llamacpp.png" alt="Tuning Lab Expert View - llama.cpp" width="100%" />
+      <img src="docs/assets/ui-tuning-llamacpp.png" alt="Dynamic Context Ceiling - llama.cpp" width="100%" />
       <br />
-      <sub><b>Beginner + Expert Tuning · llama.cpp</b>: Expert knobs stay collapsed by default with 1-line plain-language guidance</sub>
+      <sub><b>Dynamic VRAM Ceiling · llama.cpp</b>: Caps Full GPU cleanly at 32K on 8GB VRAM and unlocks longer context via Hybrid GPU+RAM</sub>
     </td>
   </tr>
 </table>
@@ -83,10 +83,10 @@ AdrianServe ships a luminous **React 19 + WebGL2 Liquid Glass Console** directly
 
 | Capability | What It Solves |
 | :--- | :--- |
-| **Hardware-Aware `ProfileSolver`** | Probes NVIDIA (`CUDA`), AMD (`ROCm` / `Vulkan`), Intel (`SYCL` / `Vulkan`), and CPU SIMD; accounts for OS compositor VRAM reserve (`768 MiB` Windows DWM / `512 MiB` Linux desktop / `256 MiB` headless) to compute clear `green / yellow / red` fit tiers and hybrid MoE offload plans. |
-| **Engine-Aware Tuning & Auto-Rollback** | Never exposes misleading flags: `llama.cpp`, `Strata`, `vLLM / SGLang`, and `Ollama` only surface real supported controls and context ranges (`4K–256K`). Every patch passes `TuningFirewall`, snapshots `LKG`, and **auto-rolls back** on crash or OOM. |
-| **Smart 3-Source Model Hub** | Search & inspect GGUF/Safetensors repos across **Hugging Face, HF-Mirror, and ModelScope** with shard grouping, `mmproj` pairing, Range-resumable downloads, `1.15x` disk pre-flight checks, GGUF magic/SHA-256 verification, and local weight scanning. |
-| **Unified Engine Matrix** | Manage `llama.cpp`, `ik_llama.cpp`, `Strata (CUDA MoE)`, `Ollama` (auto-reuses running `11434` daemon or activates Ollama tags directly), `vLLM`, `SGLang`, plus custom OpenAI-compatible endpoints (LM Studio, remote APIs) and local binaries. |
+| **Hardware-Aware `ProfileSolver`** | Probes NVIDIA (`CUDA`), AMD (`ROCm` / `Vulkan`), Intel (`SYCL` / `Vulkan`), and CPU SIMD; computes **dynamic hardware+engine safe context ceilings** from real VRAM and RAM budgets (never blindly capping at 256K), accounting for OS compositor VRAM reserve and hybrid RAM offload. |
+| **Engine-Aware Tuning & Auto-Rollback** | `llama.cpp`, `Strata (CUDA MoE)`, `vLLM / SGLang`, and `Ollama` each surface real supported controls and dynamic presets (Full GPU caps strictly by VRAM, Hybrid GPU+RAM unlocks longer context, and Strata CPU+GPU+RAM DS-Flash scales up to `256K` when RAM allows). Every patch validates through `TuningFirewall`, snapshots `LKG`, and **auto-rolls back** on failure. |
+| **Multi-Stream Downloads & Auto-Scan** | Default **`6x` parallel HTTP Range streams** (`1–16` configurable) with live throughput/ETA, **1-click install cancel**, optional GitHub mirror prefix/proxy, `1.15x` disk pre-flight checks, and **1-click local weight auto-scan** across AdrianServe, LM Studio, Ollama (`manifests + blobs`), Hugging Face, ModelScope, Strata, and Jan caches plus persistent manual custom paths/files. |
+| **Unified Engine Auto-Discovery** | Auto-detects pre-installed `llama.cpp`, `ik_llama.cpp`, `Strata`, and `Ollama` from `PATH` and standard OS directories (plus manual folder/binary scan to avoid re-downloading), alongside `vLLM`, `SGLang`, custom OpenAI-compatible endpoints, and local binaries. |
 | **VRAM Lifecycle & Game Mode Lock** | Idle Auto-Unload watchdog frees VRAM after inactivity (auto-waking on `/v1/*` requests); instant **Game Mode Lock** clears VRAM and safely returns `503` while gaming or rendering. |
 | **Native MCP + Hardened Proxy** | 9 atomic **MCP tools** (`adrianserve mcp` & `/mcp`) let Claude Code, OpenCode, Cursor, and Codex tune safely within policy guardrails; hardened `/v1/*` OpenAI proxy tracks TTFT & `tok/s` in SQLite WAL. |
 
@@ -173,8 +173,8 @@ docker compose up -d --build
 ```
 
 ### First-Time Model Setup
-1. Open **http://127.0.0.1:8088** (automatically opened with `--open`) and complete the **5-step Onboarding Wizard**.
-2. In **Models & Engines**, install `llama.cpp` (or connect Ollama / a custom API endpoint), pull a GGUF model, or click **Scan Local** to index existing weights.
+1. Open **http://127.0.0.1:8088** (automatically opened with `--open`) and complete the **5-step Onboarding Wizard** — probe mirror latencies, tune multi-stream download concurrency, auto-scan existing local engines/weights, and pick a hardware+engine matched performance profile.
+2. In **Models & Engines**, bind detected local binaries or run accelerated multi-stream installs, auto-scan common model caches (or click **Add Path Manually** to bind extra drives / `.gguf` files), or search Hugging Face / HF-Mirror / ModelScope.
 3. Click **Activate** — your OpenAI-compatible endpoint is immediately live at **`http://127.0.0.1:8088/v1`**.
 
 ---

@@ -55,24 +55,24 @@ AdrianServe 采用基于 React 19 与 WebGL2 光学折射构建的 **Apple 级�
     <td width="50%" align="center">
       <img src="docs/assets/ui-onboarding.png" alt="5 步新手开箱向导" width="100%" />
       <br />
-      <sub><b>5 步开箱引导</b>：硬件探测、国内外源测速与按引擎自动匹配的性能起步方案</sub>
+      <sub><b>5 步开箱引导</b>：硬件探测、多线程加速与本机引擎/权重自动扫描、CPU+GPU+RAM 混合性能方案</sub>
     </td>
     <td width="50%" align="center">
       <img src="docs/assets/ui-tuning.png" alt="引擎感知调优实验室 - Strata CUDA MoE" width="100%" />
       <br />
-      <sub><b>引擎感知调优 · Strata CUDA MoE</b>：专属 16K–32K–128K+ 预设与 MoE 实时显存估算</sub>
+      <sub><b>引擎感知调优 · Strata CUDA MoE</b>：DS-Flash 混合 256K 上下文预设与显存 + 系统内存协同估算</sub>
     </td>
   </tr>
   <tr>
     <td width="50%" align="center">
       <img src="docs/assets/ui-models.png" alt="7 大推理引擎矩阵与模型仓库" width="100%" />
       <br />
-      <sub><b>引擎矩阵与模型中心</b>：内置 7 大主流推理引擎、自定义端点及 HF / HF-Mirror / 魔搭三源搜索</sub>
+      <sub><b>模型中心与本地扫描</b>：一键自动扫描常见缓存、手动补充自定义目录/单文件及三源远端检索</sub>
     </td>
     <td width="50%" align="center">
-      <img src="docs/assets/ui-tuning-llamacpp.png" alt="调优实验室专家视图 - llama.cpp" width="100%" />
+      <img src="docs/assets/ui-tuning-llamacpp.png" alt="动态显存上限 · llama.cpp" width="100%" />
       <br />
-      <sub><b>零门槛 + 专家微调 · llama.cpp</b>：高阶参数默认收起，展开后每项均附单行白话解释</sub>
+      <sub><b>动态上下文安全上限 · llama.cpp</b>：全速 GPU 依显存自动限幅（32K），混合加速实时解锁更长上下文</sub>
     </td>
   </tr>
 </table>
@@ -83,10 +83,10 @@ AdrianServe 采用基于 React 19 与 WebGL2 光学折射构建的 **Apple 级�
 
 | 核心能力 | 实际解决的痛点 |
 | :--- | :--- |
-| **硬件感知 `ProfileSolver`** | 自动探测 NVIDIA (`CUDA`)、AMD (`ROCm` / `Vulkan`)、Intel (`SYCL` / `Vulkan`) 与 CPU SIMD；精确扣除系统桌面显存开销（Windows DWM `768 MiB` / Linux 桌面 `512 MiB` / 无头服务器 `256 MiB`），给出清晰 `绿 / 黄 / 红` 适配档位与 MoE 混合卸载规则。 |
-| **引擎感知调优 & 自动回滚** | 拒绝“一套假参数套所有引擎”：`llama.cpp`、`Strata`、`vLLM / SGLang`、`Ollama` 各自仅展示真实生效的参数与预设（最高 `256K` 上下文）；所有修改经过 `TuningFirewall` 白名单防火墙校验、保留 `LKG` 快照，并在冒烟异常或 OOM 时**自动回滚**。 |
-| **三源智能模型中心** | 内置 **Hugging Face / HF-Mirror / ModelScope（魔搭）** 关键词搜索与仓库探测；支持 GGUF 分片自动合并、`mmproj` 视觉权重关联、HTTP Range 断点续传、`1.15x` 磁盘空间预检、GGUF 魔数与 SHA-256 校验，以及本地权重扫描与一键磁盘清理。 |
-| **统一多引擎生态** | 开箱即管 `llama.cpp`、`ik_llama.cpp`、`Strata (CUDA MoE)`、`Ollama`（自动复用本地 `11434` 或支持模型标签直接激活）、`vLLM`、`SGLang`，并支持自由添加外部 **OpenAI 兼容端点**（如 LM Studio / 云端兼容接口）或本地可执行程序。 |
+| **硬件感知 `ProfileSolver`** | 自动探测 NVIDIA (`CUDA`)、AMD (`ROCm` / `Vulkan`)、Intel (`SYCL` / `Vulkan`) 与 CPU SIMD；依据真实显存、系统内存与引擎策略实时计算**动态安全上下文上限**（不再盲目给 256K），精确扣除桌面显存占用并协同评估系统内存占用。 |
+| **引擎感知调优 & 自动回滚** | `llama.cpp`、`Strata (CUDA MoE)`、`vLLM / SGLang`、`Ollama` 各自展示真实生效的参数与自适应场景方案（`llama.cpp` 全速 GPU 依显存自动限幅、混合加速自动解锁；`Strata` 结合 CPU+GPU+RAM 混合池与 DS-Flash 最高支持 `256K`）；所有修改经过 `TuningFirewall` 校验、保存 `LKG` 快照并在异常时**自动回滚**。 |
+| **多线程加速下载 & 本地自动扫描** | 默认 **`6x` HTTP Range 多线程并发**（支持 `1–16` 线程调节、实时速率/ETA 与一键**取消安装**、GitHub 加速前缀与代理）；启动及一键**自动扫描本机权重**覆盖 AdrianServe、LM Studio、Ollama（`manifests + blobs`）、Hugging Face、ModelScope、Strata、Jan 等目录，支持**手动补充自定义目录或单文件**并持久记住。 |
+| **统一多引擎矩阵与自动发现** | 启动自动探测本机 `PATH` 及常见目录已安装的 `llama.cpp`、`ik_llama.cpp`、`Strata`、`Ollama`（直接绑定免重复下载，也支持手动扫描目录），内置 7 大引擎与自由接入外部 **OpenAI 兼容端点**或本地二进制程序。 |
 | **显存生命周期与游戏模式锁** | 支持闲置超时自动卸载释放显存（收到新 `/v1/*` 请求时无缝热唤醒）；一键滑动开启 **游戏模式显存锁（Game Mode Lock）** 立即清空全部 GPU 显存占用（推理端点安全返回 `503`），打游戏、剪视频不抢卡。 |
 | **原生 MCP + 加固代理** | 内置 `9` 个原子级 **MCP 工具**（`stdio` 与 HTTP `/mcp`），让 Claude Code、OpenCode、Cursor、Codex 安全调参与申请下载；`/v1/*` 代理支持环回免密、外网强制密码鉴权、防爆破 `429` 锁定及 SQLite WAL 全链路用量遥测。 |
 
@@ -173,8 +173,8 @@ docker compose up -d --build
 ```
 
 ### 3 步开启你的第一个本地模型
-1. 浏览器访问 **http://127.0.0.1:8088**（使用 `--open` 参数会自动拉起），完成 **5 步首次启动引导**（支持测试 Hugging Face 与魔搭延迟，按当前硬件和引擎推荐起步性能方案）。
-2. 打开 **「模型与引擎」**：点击安装 `llama.cpp`（或接入已有的 `Ollama` / 自定义 API 端点），在 **精选推荐 / 远端搜索** 下载权重，或直接点击 **「扫描本地权重」** 导入电脑上现有的 `.gguf` 文件。
+1. 浏览器访问 **http://127.0.0.1:8088**（使用 `--open` 参数会自动拉起），完成 **5 步首次启动引导**：支持源站延迟测试、多线程并发数设置、一键扫描本机已安装引擎与缓存权重，并按引擎与硬件动态匹配性能方案。
+2. 打开 **「模型与引擎」**：自动发现或一键扫描本机现有引擎与权重（支持 `手动添加路径` 指定额外盘符或 `.gguf` 文件）；也可高速多线程拉取引擎，并在 **精选推荐 / 远端搜索** 检索 Hugging Face / 魔搭模型。
 3. 点击 **「激活」** 或在 **总览页热切换** 启动——你的本地 OpenAI 兼容接口立刻在 **`http://127.0.0.1:8088/v1`** 就绪，可直接接入任意客户端或 IDE！
 
 ---
