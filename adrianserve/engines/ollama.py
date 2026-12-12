@@ -106,6 +106,9 @@ class OllamaAdapter(EngineAdapter):
                 for found in root.rglob(name):
                     if found.is_file():
                         return found
+        discovered = self.discovered_executable()
+        if discovered is not None:
+            return discovered
         which = shutil.which("ollama")
         if which:
             p = Path(which)

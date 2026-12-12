@@ -47,6 +47,8 @@ export function OnboardingWizard({
   const [step, setStep] = useState<StepKey>(1)
 
   const [mirrorRegion, setMirrorRegion] = useState<'auto' | 'global' | 'cn'>('auto')
+  const [downloadConnections, setDownloadConnections] = useState<number>(6)
+  const [githubMirror, setGithubMirror] = useState<string>('')
   const [probingSources, setProbingSources] = useState(false)
   const [latencies, setLatencies] = useState<Record<string, number | null> | null>(null)
   const [modelsDir, setModelsDir] = useState(status.models_dir ?? '')
@@ -55,6 +57,9 @@ export function OnboardingWizard({
 
   const [engines, setEngines] = useState<EngineInfo[]>([])
   const [installingEngine, setInstallingEngine] = useState<string | null>(null)
+  const [engineScanDir, setEngineScanDir] = useState('')
+  const [scanningEngines, setScanningEngines] = useState(false)
+  const [engineScanSummary, setEngineScanSummary] = useState<string | null>(null)
   const [catalog, setCatalog] = useState<ModelCatalogItem[]>([])
   const [localModels, setLocalModels] = useState<LocalModelItem[]>([])
   const [selectedEngine, setSelectedEngine] = useState<string>(status.active_engine ?? '')
@@ -75,16 +80,32 @@ export function OnboardingWizard({
   const [skipping, setSkipping] = useState(false)
 
   const refreshSetupData = async () => {
-    const [engRes, modRes, tunRes] = await Promise.all([
+    const [engRes, modRes, tunRes, dlRes] = await Promise.all([
       api.getEngines().catch(() => null),
       api.getModels().catch(() => null),
       api.getTuning().catch(() => null),
+      api.getDownloadSettings().catch(() => null),
     ])
+    if (dlRes) {
+      if (dlRes.mirror_region === 'auto' || dlRes.mirror_region === 'global' || dlRes.mirror_region === 'cn') {
+        setMirrorRegion(dlRes.mirror_region)
+      }
+      if (typeof dlRes.download_connections === 'number') {
+        setDownloadConnections(dlRes.download_connections)
+      }
+      if (typeof dlRes.github_mirror === 'string') {
+        setGithubMirror(dlRes.github_mirror)
+      }
+    }
     if (engRes?.engines) {
       setEngines(engRes.engines)
       if (!selectedEngine) {
+        const installedLocal = engRes.engines.find(
+          (e) => e.supported && e.installed && e.id !== 'byo',
+        )
         setSelectedEngine(
-          engRes.recommended_engine ??
+          installedLocal?.id ??
+            engRes.recommended_engine ??
             engRes.engines.find((e) => e.supported)?.id ??
             engRes.engines[0]?.id ??
             '',
@@ -141,8 +162,11 @@ export function OnboardingWizard({
             message: msg.message,
             error: msg.error,
           }
+          const isCancelled = msg.status === 'cancelled'
           setEngines((prev) =>
-            prev.map((e) => (e.id === msg.engine_id ? { ...e, install_job: jobPatch } : e)),
+            prev.map((e) =>
+              e.id === msg.engine_id ? { ...e, install_job: isCancelled ? null : jobPatch } : e,
+            ),
           )
           if (msg.status === 'completed') {
             toast.success(
@@ -151,6 +175,8 @@ export function OnboardingWizard({
             void refreshSetupData()
           } else if (msg.status === 'failed') {
             toast.error(msg.error || msg.message || 'Engine install failed')
+          } else if (isCancelled) {
+            void refreshSetupData()
           }
         }
       } catch {
@@ -246,6 +272,52 @@ export function OnboardingWizard({
       toast.error(msg)
     } finally {
       setInstallingEngine(null)
+    }
+  }
+
+  const handleCancelEngineInline = async (engineId: string) => {
+    try {
+      await api.cancelEngineInstall(engineId)
+      const label = engines.find((e) => e.id === engineId)?.display_name ?? engineId
+      toast.info(fmtTemplate(t.models.installCancelledToast, { name: label }))
+      await refreshSetupData()
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.message : 'Cancel failed')
+    }
+  }
+
+  const handleScanLocalEnginesInline = async () => {
+    setScanningEngines(true)
+    try {
+      const dirs = engineScanDir
+        .split(/\r?\n/)
+        .map((s) => s.trim())
+        .filter(Boolean)
+      const res = await api.scanEngines(dirs.length > 0 ? dirs : undefined)
+      if (res.engines) {
+        setEngines(res.engines)
+        const installedHit = res.engines.find((e) => e.supported && e.installed && e.id !== 'byo')
+        if (installedHit) {
+          setSelectedEngine(installedHit.id)
+        }
+      }
+      const foundList = res.found ?? []
+      if (foundList.length > 0) {
+        const names = foundList.map((d) => d.engine_id).join(', ')
+        const summary = fmtTemplate(t.onboarding.scanEnginesHint, {
+          found: foundList.length,
+          names,
+        })
+        setEngineScanSummary(summary)
+        toast.success(summary)
+      } else {
+        setEngineScanSummary(t.onboarding.scanEnginesEmptyHint)
+        toast.info(t.onboarding.scanEnginesEmptyHint)
+      }
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.message : 'Engine scan failed')
+    } finally {
+      setScanningEngines(false)
     }
   }
 
@@ -357,6 +429,8 @@ export function OnboardingWizard({
     try {
       await api.completeOnboarding({
         mirror_region: mirrorRegion,
+        github_mirror: githubMirror.trim() || undefined,
+        download_connections: downloadConnections,
         models_dir: modelsDir.trim() || undefined,
         engine_id: selectedEngine || undefined,
         model_id: selectedModel || undefined,
@@ -581,6 +655,47 @@ export function OnboardingWizard({
                 <p className="text-xs font-medium text-emerald-700">{scanSummary}</p>
               )}
             </div>
+
+            <div className="space-y-3 rounded-2xl border border-white/75 bg-white/55 p-4">
+              <div className="text-xs font-semibold tracking-wide text-slate-600 uppercase">
+                {t.onboarding.downloadAccelTitle}
+              </div>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div className="space-y-1.5">
+                  <div className="text-xs font-medium text-slate-700">
+                    {t.onboarding.connectionsLabel}
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {[1, 4, 6, 8].map((n) => (
+                      <button
+                        key={n}
+                        type="button"
+                        onClick={() => setDownloadConnections(n)}
+                        className={`cursor-pointer rounded-full border px-3 py-1 text-xs font-semibold transition ${
+                          downloadConnections === n
+                            ? 'border-[#0A84FF] bg-[#0A84FF] text-white shadow-sm'
+                            : 'border-slate-900/10 bg-white/80 text-slate-700 hover:border-[#0A84FF]'
+                        }`}
+                      >
+                        {n}x
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div className="space-y-1.5">
+                  <div className="text-xs font-medium text-slate-700">
+                    {t.onboarding.githubMirrorLabel}
+                  </div>
+                  <GlassInput
+                    size="sm"
+                    value={githubMirror}
+                    onValueChange={setGithubMirror}
+                    placeholder={t.onboarding.githubMirrorPlaceholder}
+                    className="w-full"
+                  />
+                </div>
+              </div>
+            </div>
           </div>
         )}
 
@@ -592,10 +707,33 @@ export function OnboardingWizard({
               <h2 className="text-base font-semibold text-slate-900">{t.onboarding.step3}</h2>
             </div>
 
-            <div className="space-y-2">
-              <div className="text-xs font-semibold tracking-wide text-slate-600 uppercase">
-                {t.onboarding.chooseEngine}
+            <div className="space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="text-xs font-semibold tracking-wide text-slate-600 uppercase">
+                  {t.onboarding.chooseEngine}
+                </div>
+                <GlassButton
+                  size="sm"
+                  icon={<HugeiconsIcon icon={FolderSearchIcon} />}
+                  iconPosition="start"
+                  disabled={scanningEngines}
+                  onClick={() => void handleScanLocalEnginesInline()}
+                >
+                  {scanningEngines ? t.common.loading : t.onboarding.scanEnginesBtn}
+                </GlassButton>
               </div>
+              <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+                <GlassInput
+                  size="sm"
+                  value={engineScanDir}
+                  onValueChange={setEngineScanDir}
+                  placeholder={t.onboarding.scanEnginesPlaceholder}
+                  className="w-full flex-1"
+                />
+              </div>
+              {engineScanSummary && (
+                <p className="text-xs font-medium text-emerald-700">{engineScanSummary}</p>
+              )}
               {(() => {
                 const activeInstallEng = engines.find(
                   (e) =>
@@ -607,6 +745,7 @@ export function OnboardingWizard({
                     job={activeInstallEng.install_job}
                     engineName={activeInstallEng.display_name}
                     variant="banner"
+                    onCancel={() => void handleCancelEngineInline(activeInstallEng.id)}
                   />
                 ) : null
               })()}
@@ -617,6 +756,9 @@ export function OnboardingWizard({
                   const isInstalling = engJob?.status === 'running' || installingEngine === eng.id
                   const installFailed = engJob?.status === 'failed'
                   const pctLabel = Math.round(engJob?.progress ?? 0)
+                  const isLocalDetected =
+                    eng.installed &&
+                    (eng.install_source === 'system' || eng.install_source === 'scanned')
                   return (
                     <div
                       key={eng.id}
@@ -633,9 +775,14 @@ export function OnboardingWizard({
                     >
                       <div>
                         <div className="flex items-center justify-between gap-2">
-                          <span className="text-sm font-semibold text-slate-900">
-                            {eng.display_name}
-                          </span>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="text-sm font-semibold text-slate-900">
+                              {eng.display_name}
+                            </span>
+                            {isLocalDetected && (
+                              <StatusPill tone="emerald">{t.models.detectedLocalTag}</StatusPill>
+                            )}
+                          </div>
                           <StatusPill
                             tone={
                               isInstalling
@@ -656,11 +803,23 @@ export function OnboardingWizard({
                                   : t.common.notInstalled}
                           </StatusPill>
                         </div>
+                        {eng.installed && eng.executable_path && (
+                          <div
+                            className="mt-1 truncate font-mono text-[10px] text-slate-500"
+                            title={eng.executable_path}
+                          >
+                            {eng.executable_path}
+                          </div>
+                        )}
                         {engJob &&
                           (engJob.status === 'running' ||
                             engJob.status === 'failed' ||
                             (engJob.status === 'completed' && !eng.installed)) && (
-                            <EngineInstallProgress job={engJob} variant="card" />
+                            <EngineInstallProgress
+                              job={engJob}
+                              variant="card"
+                              onCancel={() => void handleCancelEngineInline(eng.id)}
+                            />
                           )}
                         {(eng.warning || eng.reason) && (
                           <div className="mt-1.5 text-[11px] text-amber-700">
@@ -1105,7 +1264,18 @@ export function OnboardingWizard({
                 material="tinted"
                 className="bg-[#0A84FF] text-white"
                 icon={<HugeiconsIcon icon={ArrowRight02Icon} />}
-                onClick={() => setStep((s) => (s < 5 ? ((s + 1) as StepKey) : s))}
+                onClick={() => {
+                  if (step === 2) {
+                    void api
+                      .updateDownloadSettings({
+                        mirror_region: mirrorRegion,
+                        download_connections: downloadConnections,
+                        github_mirror: githubMirror.trim(),
+                      })
+                      .catch(() => {})
+                  }
+                  setStep((s) => (s < 5 ? ((s + 1) as StepKey) : s))
+                }}
               >
                 {t.onboarding.next}
               </GlassButton>

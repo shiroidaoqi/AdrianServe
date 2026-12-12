@@ -9,7 +9,6 @@ import json
 import os
 import shutil
 import tempfile
-import time
 import uuid
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
@@ -19,10 +18,23 @@ from typing import Any, Literal
 import aiohttp
 
 from adrianserve.config.models import AgentPolicyConfig, DownloadTicket, ModelRecord
+from adrianserve.models.fast_download import (
+    DownloadProgress,
+    create_fast_session,
+    fast_download_file,
+)
 from adrianserve.models.scanner import _QUANT_RE, LocalWeightScanner, parse_gguf_header
 from adrianserve.models.sources import SourceRouter
 
 DownloadEventCallback = Callable[[dict[str, Any]], Awaitable[None] | None]
+
+
+def _sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as fh:
+        while chunk := fh.read(1024 * 1024):
+            h.update(chunk)
+    return h.hexdigest().lower()
 
 
 class InsufficientDiskSpaceError(OSError):
@@ -277,7 +289,10 @@ class ModelDownloadManager:
                             with contextlib.suppress(OSError):
                                 target.unlink(missing_ok=True)
                                 deleted_files += 1
-                for part_file in list(save_path.rglob("*.part")):
+                for part_file in (
+                    *list(save_path.rglob("*.part")),
+                    *list(save_path.rglob("*.part.ranges.json")),
+                ):
                     with contextlib.suppress(OSError):
                         part_file.unlink(missing_ok=True)
                         deleted_files += 1
@@ -346,17 +361,14 @@ class ModelDownloadManager:
         self._save_state()
 
         owns_session = session is None
-        client = session or aiohttp.ClientSession(
-            timeout=aiohttp.ClientTimeout(total=3600),
-            trust_env=True,
-        )
+        conns = max(1, int(getattr(self.router.mirror, "download_connections", 6) or 6))
+        client = session or create_fast_session(connections=conns, total_timeout=3600.0)
         completed_files: list[Path] = []
 
         try:
             spec = self.router.resolve_source(ticket.source)
             headers_base = self.router.auth_headers(spec.name)
             cumulative_base = 0
-            start_ts = time.perf_counter()
 
             # Pre-sum already completed files for accurate resume accounting
             for f_entry in ticket.files:
@@ -386,114 +398,75 @@ class ModelDownloadManager:
                     continue
 
                 part_file = dest_file.with_name(f"{dest_file.name}.part")
-                existing_bytes = part_file.stat().st_size if part_file.exists() else 0
                 url = f_entry.get("url") or self.router.file_download_url(
                     spec.name, ticket.repo_id, rel_path
                 )
 
-                req_headers = dict(headers_base)
-                if existing_bytes > 0:
-                    req_headers["Range"] = f"bytes={existing_bytes}-"
-
                 expected_sha = f_entry.get("sha256")
                 expected_size = int(f_entry.get("size_bytes") or 0)
-                hasher = hashlib.sha256()
-                if existing_bytes > 0 and expected_sha:
-                    with part_file.open("rb") as pf:
-                        while chunk := pf.read(1024 * 1024):
-                            hasher.update(chunk)
 
-                async def _stream_response(
-                    resp: aiohttp.ClientResponse,
-                    target_part: Path,
-                    base_bytes: int,
-                    start_offset: int,
-                    append: bool,
-                ) -> DownloadTicket | None:
-                    nonlocal hasher
-                    if not append and start_offset > 0:
-                        start_offset = 0
-                        hasher = hashlib.sha256()
-                    file_downloaded = start_offset
-                    last_emit = 0.0
-                    mode = "ab" if append else "wb"
-                    with target_part.open(mode) as fh:
-                        async for chunk in resp.content.iter_chunked(262_144):
-                            if self._cancel_flags.get(ticket_id):
-                                ticket.status = "cancelled"
-                                self._save_state()
-                                return ticket
-                            if self._pause_flags.get(ticket_id):
-                                ticket.status = "paused"
-                                ticket.speed_bps = 0.0
-                                self._save_state()
-                                return ticket
-                            fh.write(chunk)
-                            hasher.update(chunk)
-                            file_downloaded += len(chunk)
-
-                            now_mono = time.perf_counter()
-                            elapsed = max(0.05, now_mono - start_ts)
-                            session_bytes = (base_bytes + file_downloaded) - start_offset
-                            speed = max(0.0, session_bytes / elapsed)
-                            total_done = base_bytes + file_downloaded
-                            remaining = max(0, ticket.total_bytes - total_done)
-                            eta = (remaining / speed) if speed > 1.0 else None
-
-                            ticket.downloaded_bytes = total_done
-                            ticket.speed_bps = round(speed, 1)
-                            ticket.eta_seconds = round(eta, 1) if eta is not None else None
-                            ticket.updated_at = _utcnow_iso()
-                            if now_mono - last_emit >= 0.2:
-                                last_emit = now_mono
-                                await self._emit(
-                                    {
-                                        "type": "download_progress",
-                                        "ticket_id": ticket.id,
-                                        "downloaded_bytes": ticket.downloaded_bytes,
-                                        "total_bytes": ticket.total_bytes,
-                                        "speed_bps": ticket.speed_bps,
-                                        "eta_seconds": ticket.eta_seconds,
-                                    }
-                                )
+                def _stop_check() -> str | None:
+                    if self._cancel_flags.get(ticket_id):
+                        return "cancel"
+                    if self._pause_flags.get(ticket_id):
+                        return "pause"
                     return None
 
-                early_return: DownloadTicket | None = None
-                async with client.get(url, headers=req_headers, proxy=spec.proxy_url) as resp:
-                    if resp.status == 416 and existing_bytes > 0:
-                        if expected_size > 0 and existing_bytes == expected_size:
-                            # .part already holds the complete payload; proceed to verification
-                            ticket.downloaded_bytes = max(
-                                ticket.downloaded_bytes, cumulative_base + existing_bytes
-                            )
-                        else:
-                            part_file.unlink(missing_ok=True)
-                            existing_bytes = 0
-                            hasher = hashlib.sha256()
-                            async with client.get(
-                                url, headers=headers_base, proxy=spec.proxy_url
-                            ) as fresh_resp:
-                                fresh_resp.raise_for_status()
-                                early_return = await _stream_response(
-                                    fresh_resp, part_file, cumulative_base, 0, append=False
-                                )
-                    else:
-                        resp.raise_for_status()
-                        is_partial = resp.status == 206
-                        early_return = await _stream_response(
-                            resp,
-                            part_file,
-                            cumulative_base,
-                            existing_bytes,
-                            append=(existing_bytes > 0 and is_partial),
-                        )
+                async def _on_fast_progress(
+                    prog: DownloadProgress,
+                    *,
+                    base_bytes: int = cumulative_base,
+                ) -> None:
+                    total_done = base_bytes + prog.downloaded_bytes
+                    remaining = max(0, ticket.total_bytes - total_done)
+                    speed = prog.speed_bps
+                    eta = (remaining / speed) if speed > 1.0 else prog.eta_seconds
+                    ticket.downloaded_bytes = total_done
+                    ticket.speed_bps = round(speed, 1)
+                    ticket.eta_seconds = round(eta, 1) if eta is not None else None
+                    ticket.updated_at = _utcnow_iso()
+                    await self._emit(
+                        {
+                            "type": "download_progress",
+                            "ticket_id": ticket.id,
+                            "downloaded_bytes": ticket.downloaded_bytes,
+                            "total_bytes": ticket.total_bytes,
+                            "speed_bps": ticket.speed_bps,
+                            "eta_seconds": ticket.eta_seconds,
+                            "connections": prog.active_connections,
+                        }
+                    )
 
-                if early_return is not None:
-                    return early_return
+                dl_res = await fast_download_file(
+                    client,
+                    url,
+                    part_file,
+                    headers=headers_base,
+                    proxy=spec.proxy_url,
+                    connections=conns,
+                    expected_size=expected_size,
+                    should_stop=_stop_check,  # type: ignore[arg-type]
+                    on_progress=_on_fast_progress,
+                )
 
-                # Verify SHA-256 if provided
+                if dl_res.status == "cancelled":
+                    ticket.status = "cancelled"
+                    ticket.speed_bps = 0.0
+                    self._save_state()
+                    return ticket
+                if dl_res.status == "paused":
+                    ticket.status = "paused"
+                    ticket.speed_bps = 0.0
+                    self._save_state()
+                    return ticket
+
+                ticket.downloaded_bytes = max(
+                    ticket.downloaded_bytes, cumulative_base + dl_res.downloaded_bytes
+                )
+
+                # Verify SHA-256 if provided (offloaded to thread to keep event loop responsive)
                 if expected_sha:
-                    actual_sha = hasher.hexdigest().lower()
+                    actual_sha = await asyncio.to_thread(_sha256_file, part_file)
                     if actual_sha != str(expected_sha).lower():
                         part_file.unlink(missing_ok=True)
                         raise ValueError(

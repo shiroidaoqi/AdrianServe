@@ -83,13 +83,12 @@ class StrataAdapter(EngineAdapter):
 
     def executable_path(self, engines_dir: Path) -> Path | None:
         root = self.engine_dir(engines_dir)
-        if not root.exists():
-            return None
-        for candidate_name in ("strata-server.exe", "strata-server", "strata.exe", "strata"):
-            for found in root.rglob(candidate_name):
-                if found.is_file():
-                    return found
-        return None
+        if root.exists():
+            for candidate_name in ("strata-server.exe", "strata-server", "strata.exe", "strata"):
+                for found in root.rglob(candidate_name):
+                    if found.is_file():
+                        return found
+        return self.discovered_executable()
 
     def build_launch_command(
         self,

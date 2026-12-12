@@ -27,6 +27,7 @@ from adrianserve.config.models import CustomEngineConfig, ModelRecord, TuningPar
 from adrianserve.engines.custom import CustomEngineAdapter
 from adrianserve.engines.installer import EngineInstaller
 from adrianserve.engines.registry import EngineRegistry
+from adrianserve.engines.scanner import scan_local_engines
 from adrianserve.hardware.prober import HardwareProber, HardwareProfile
 from adrianserve.hardware.telemetry import TelemetrySampler
 from adrianserve.integrations.new_api import NewApiClient
@@ -251,6 +252,12 @@ class AppRuntime:
         self.registry = EngineRegistry(
             custom_engines=self.config_manager.config.custom_engines
         )
+        self.engine_install_tasks: dict[str, asyncio.Task[None]] = {}
+        self._discovered_engine_sources: dict[str, str] = {}
+        if self.config_manager.config.storage.discovered_engine_paths:
+            self.registry.sync_discovered_paths(
+                self.config_manager.config.storage.discovered_engine_paths
+            )
         self.firewall = TuningFirewall()
         self.solver = ProfileSolver()
         self.catalog: list[ModelCatalogEntry] = load_catalog()
@@ -382,6 +389,67 @@ class AppRuntime:
 
     def get_hw(self) -> HardwareProfile:
         return self._hw_cache
+
+    async def scan_local_engines_async(
+        self,
+        directories: list[str] | None = None,
+        *,
+        include_system: bool = True,
+        persist: bool = True,
+    ) -> dict[str, Any]:
+        """Scan host PATH, standard locations, and optional user directories for engines."""
+        cfg = self.config_manager.config
+        engines_dir = Path(cfg.storage.engines_dir or (self.data_dir / "engines"))
+        cleaned_input = [str(d).strip() for d in (directories or []) if str(d).strip()]
+        merged_dirs = list(dict.fromkeys([*cleaned_input, *cfg.storage.engine_scan_dirs]))
+
+        discoveries = await asyncio.to_thread(
+            scan_local_engines,
+            engines_dir,
+            extra_dirs=merged_dirs or None,
+            include_system=include_system,
+            existing_paths=cfg.storage.discovered_engine_paths,
+        )
+
+        paths_map: dict[str, str] = {}
+        sources_map: dict[str, str] = {}
+        for eid, disc in discoveries.items():
+            if disc.source != "managed":
+                paths_map[eid] = disc.executable_path
+                sources_map[eid] = disc.source
+
+        self._discovered_engine_sources = sources_map
+        self.registry.sync_discovered_paths(paths_map, sources_map)
+
+        prev_paths = dict(cfg.storage.discovered_engine_paths)
+        added = sum(
+            1 for eid, path in paths_map.items() if prev_paths.get(eid) != path
+        )
+        if persist and (paths_map != prev_paths or cleaned_input):
+            new_cfg = cfg.model_copy(deep=True)
+            new_cfg.storage.discovered_engine_paths = paths_map
+            if cleaned_input:
+                existing_dirs = list(new_cfg.storage.engine_scan_dirs)
+                for d in cleaned_input:
+                    if d not in existing_dirs:
+                        existing_dirs.append(d)
+                new_cfg.storage.engine_scan_dirs = existing_dirs
+            self.config_manager.save(new_cfg)
+
+        status_payload = self.registry.list_status(
+            self.get_hw(),
+            engines_dir,
+            active_engine=self.config_manager.config.active_engine,
+            running=self.lifecycle.is_running,
+        )
+        for entry in status_payload["engines"]:
+            entry["install_job"] = self.engine_install_jobs.get(entry["id"])
+        return {
+            "ok": True,
+            "found": [d.model_dump(mode="json") for d in discoveries.values()],
+            "added": added,
+            **status_payload,
+        }
 
     def resolve_model_record(self, model_id: str) -> ModelRecord | None:
         for rec in self.scanner.load_registry():
@@ -529,6 +597,8 @@ def create_app(
 
     async def _on_startup(_app: web.Application) -> None:
         if rt.start_background_tasks:
+            with contextlib.suppress(Exception):
+                await rt.scan_local_engines_async(include_system=True, persist=False)
             await rt.telemetry.start()
             await rt.lifecycle.start_watchdog()
 
@@ -687,6 +757,14 @@ def create_app(
         if not body.get("skip"):
             if body.get("mirror_region") in {"auto", "global", "cn"}:
                 cfg.mirror.region = body["mirror_region"]
+            if "github_mirror" in body:
+                raw_gm = str(body.get("github_mirror") or "").strip()
+                cfg.mirror.github_mirror = raw_gm or None
+            if body.get("download_connections") is not None:
+                with contextlib.suppress(TypeError, ValueError):
+                    cfg.mirror.download_connections = max(
+                        1, min(16, int(body["download_connections"]))
+                    )
             if body.get("models_dir"):
                 cfg.storage.models_dir = str(body["models_dir"]).strip()
             engines_dir = Path(cfg.storage.engines_dir or (rt.data_dir / "engines"))
@@ -774,6 +852,8 @@ def create_app(
             engines_dir,
             proxy_url=cfg.mirror.proxy_url,
             mirror_region=cfg.mirror.region,
+            github_mirror=cfg.mirror.github_mirror,
+            connections=cfg.mirror.download_connections,
         )
         job_id = uuid.uuid4().hex[:10]
 
@@ -799,6 +879,7 @@ def create_app(
                 "total_bytes": ev_data.get("total_bytes"),
                 "speed_bps": ev_data.get("speed_bps"),
                 "eta_seconds": ev_data.get("eta_seconds"),
+                "connections": ev_data.get("connections"),
                 "file_index": ev_data.get("file_index"),
                 "file_count": ev_data.get("file_count"),
                 "message": message,
@@ -839,6 +920,22 @@ def create_app(
                 rt.store.record_audit(
                     event="engine.install", action="install", actor="user", detail=engine_id
                 )
+            except asyncio.CancelledError:
+                cancelled_job = _build_job(
+                    status="cancelled",
+                    stage="cancelled",
+                    pct=0.0,
+                    message=f"{engine_id}: cancelled",
+                )
+                rt.engine_install_jobs[engine_id] = cancelled_job
+                if rt.current_job and rt.current_job.get("id") == job_id:
+                    rt.current_job = None
+                await rt.broadcast_event(
+                    {"type": "engine_install", "event": "cancelled", **cancelled_job}
+                )
+                rt.store.record_audit(
+                    event="engine.install", action="cancel", actor="user", detail=engine_id
+                )
             except Exception as exc:  # noqa: BLE001
                 err_msg = str(exc)
                 failed_job = _build_job(
@@ -858,9 +955,99 @@ def create_app(
                     outcome="error",
                     detail=f"{engine_id}: {err_msg}",
                 )
+            finally:
+                rt.engine_install_tasks.pop(engine_id, None)
 
-        asyncio.create_task(_run(), name=f"adrianserve-install-{engine_id}")
+        task = asyncio.create_task(_run(), name=f"adrianserve-install-{engine_id}")
+        rt.engine_install_tasks[engine_id] = task
         return web.json_response({"ok": True, "job_id": job_id, "job": initial_job})
+
+    async def handle_cancel_engine_install(request: web.Request) -> web.Response:
+        engine_id = request.match_info["id"]
+        try:
+            rt.registry.get(engine_id)
+        except KeyError as exc:
+            return web.json_response({"error": str(exc)}, status=404)
+
+        task = rt.engine_install_tasks.get(engine_id)
+        if task is not None and not task.done():
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError, TimeoutError):
+                await asyncio.wait_for(asyncio.shield(task), timeout=3.0)
+            return web.json_response(
+                {
+                    "ok": True,
+                    "engine_id": engine_id,
+                    "cancelled": True,
+                    "job": rt.engine_install_jobs.get(engine_id),
+                }
+            )
+        return web.json_response(
+            {
+                "ok": True,
+                "engine_id": engine_id,
+                "cancelled": False,
+                "job": rt.engine_install_jobs.get(engine_id),
+            }
+        )
+
+    async def handle_scan_engines(request: web.Request) -> web.Response:
+        raw_body = await request.text()
+        body: dict[str, Any] = {}
+        if raw_body.strip():
+            body = json.loads(raw_body)
+        dirs_raw = body.get("directories")
+        dirs = [str(d) for d in dirs_raw] if isinstance(dirs_raw, list) else None
+        payload = await rt.scan_local_engines_async(
+            directories=dirs, include_system=True, persist=True
+        )
+        rt.store.record_audit(
+            event="engines.scan",
+            action="scan",
+            actor="user",
+            detail=f"found={len(payload['found'])}, added={payload['added']}",
+        )
+        return web.json_response(payload)
+
+    def _download_settings_payload() -> dict[str, Any]:
+        m = rt.config_manager.config.mirror
+        return {
+            "mirror_region": m.region,
+            "github_mirror": m.github_mirror or "",
+            "proxy_url": m.proxy_url or "",
+            "download_connections": m.download_connections,
+        }
+
+    async def handle_get_download_settings(_request: web.Request) -> web.Response:
+        return web.json_response(_download_settings_payload())
+
+    async def handle_update_download_settings(request: web.Request) -> web.Response:
+        body = await request.json()
+        cfg = rt.config_manager.config.model_copy(deep=True)
+        if body.get("mirror_region") in {"auto", "global", "cn"}:
+            cfg.mirror.region = body["mirror_region"]
+        if "github_mirror" in body:
+            raw_gm = str(body.get("github_mirror") or "").strip()
+            cfg.mirror.github_mirror = raw_gm or None
+        if "proxy_url" in body:
+            raw_proxy = str(body.get("proxy_url") or "").strip()
+            cfg.mirror.proxy_url = raw_proxy or None
+        if body.get("download_connections") is not None:
+            try:
+                cfg.mirror.download_connections = max(
+                    1, min(16, int(body["download_connections"]))
+                )
+            except (TypeError, ValueError):
+                return web.json_response({"error": "Invalid download_connections."}, status=400)
+        rt.config_manager.save(cfg)
+        rt.source_router.mirror = cfg.mirror
+        rt.store.record_audit(
+            event="settings.download.update",
+            action="update",
+            actor="user",
+            detail=f"region={cfg.mirror.region}, conns={cfg.mirror.download_connections}",
+        )
+        return web.json_response({"ok": True, **_download_settings_payload()})
 
     async def handle_activate_engine(request: web.Request) -> web.Response:
         engine_id = request.match_info["id"]
@@ -2172,11 +2359,16 @@ def create_app(
     app.router.add_post("/api/v1/onboarding/complete", handle_onboarding_complete)
 
     app.router.add_get("/api/v1/engines", handle_get_engines)
+    app.router.add_post("/api/v1/engines/scan", handle_scan_engines)
     app.router.add_post("/api/v1/engines/custom", handle_add_custom_engine)
     app.router.add_post("/api/v1/engines/custom/probe", handle_probe_custom_endpoint)
     app.router.add_delete("/api/v1/engines/custom/{id}", handle_delete_custom_engine)
     app.router.add_post("/api/v1/engines/{id}/install", handle_install_engine)
+    app.router.add_post("/api/v1/engines/{id}/install/cancel", handle_cancel_engine_install)
     app.router.add_post("/api/v1/engines/{id}/activate", handle_activate_engine)
+
+    app.router.add_get("/api/v1/settings/download", handle_get_download_settings)
+    app.router.add_post("/api/v1/settings/download", handle_update_download_settings)
 
     app.router.add_get("/api/v1/sources/probe", handle_probe_sources)
     app.router.add_get("/api/v1/models", handle_get_models)

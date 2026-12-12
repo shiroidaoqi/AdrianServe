@@ -877,3 +877,89 @@ async def test_engine_install_sse_and_duplicate_guard(
         assert any(e.get("event") == "started" for e in install_events)
         assert any(e.get("event") == "progress" and e.get("progress") == 25.0 for e in install_events)
         assert any(e.get("event") == "complete" and e.get("progress") == 100.0 for e in install_events)
+
+
+async def test_scan_engines_download_settings_and_cancel_install_endpoints(
+    tmp_path: Path, monkeypatch: Any
+) -> None:
+    from adrianserve.engines.installer import EngineInstaller
+
+    app = create_app(
+        tmp_path / "data",
+        hw_prober=_StaticProber(),
+        start_background_tasks=False,
+    )
+
+    tools_dir = tmp_path / "tools"
+    tools_dir.mkdir(parents=True)
+    local_llama = tools_dir / "llama-server.exe"
+    local_llama.write_bytes(b"stub")
+    local_llama.chmod(0o755)
+
+    cancelled_signal = asyncio.Event()
+
+    async def slow_install(self, adapter, artifact, *, on_progress=None, session=None):
+        if on_progress is not None:
+            await on_progress(
+                {
+                    "type": "progress",
+                    "engine_id": adapter.engine_id,
+                    "stage": "downloading",
+                    "filename": "slow.zip",
+                    "downloaded_bytes": 1024,
+                    "total_bytes": 1024 * 1024,
+                    "speed_bps": 1024.0,
+                    "connections": 6,
+                    "pct": 12.0,
+                }
+            )
+        try:
+            await asyncio.sleep(30.0)
+        except asyncio.CancelledError:
+            cancelled_signal.set()
+            raise
+
+    monkeypatch.setattr(EngineInstaller, "install", slow_install)
+
+    async with TestClient(TestServer(app)) as client:
+        # 1) Scan custom directory for pre-installed engine binary
+        scan_res = await client.post(
+            "/api/v1/engines/scan", json={"directories": [str(tools_dir)]}
+        )
+        assert scan_res.status == 200
+        scan_body = await scan_res.json()
+        assert any(d["engine_id"] == "llama.cpp" for d in scan_body["found"])
+        llama_entry = next(e for e in scan_body["engines"] if e["id"] == "llama.cpp")
+        assert llama_entry["installed"] is True
+        assert llama_entry["install_source"] == "scanned"
+        assert llama_entry["executable_path"] == str(local_llama.resolve())
+
+        # 2) Download acceleration settings GET/POST
+        dl_get = await (await client.get("/api/v1/settings/download")).json()
+        assert dl_get["download_connections"] == 6
+
+        dl_post = await client.post(
+            "/api/v1/settings/download",
+            json={
+                "mirror_region": "cn",
+                "download_connections": 8,
+                "github_mirror": "https://ghfast.top",
+            },
+        )
+        assert dl_post.status == 200
+        dl_body = await dl_post.json()
+        assert dl_body["mirror_region"] == "cn"
+        assert dl_body["download_connections"] == 8
+        assert dl_body["github_mirror"] == "https://ghfast.top"
+
+        # 3) Engine install cancellation
+        start_res = await client.post("/api/v1/engines/strata/install", json={})
+        assert start_res.status == 200
+        await asyncio.sleep(0.05)
+
+        cancel_res = await client.post("/api/v1/engines/strata/install/cancel", json={})
+        assert cancel_res.status == 200
+        cancel_body = await cancel_res.json()
+        assert cancel_body["cancelled"] is True
+        assert cancelled_signal.is_set()
+        assert cancel_body["job"]["status"] == "cancelled"

@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 from aiohttp import web
 
+from adrianserve.config.models import ModelRecord, TuningParams
 from adrianserve.engines import (
     ChecksumMismatchError,
     EngineInstaller,
@@ -19,8 +20,10 @@ from adrianserve.engines import (
     UnsafeArchiveError,
     safe_extract_tar,
     safe_extract_zip,
+    scan_local_engines,
 )
 from adrianserve.hardware import GpuDevice, HardwareProfile
+from adrianserve.models.fast_download import create_fast_session, fast_download_file
 
 
 def _win_nvidia_hw() -> HardwareProfile:
@@ -254,3 +257,128 @@ async def test_github_prerelease_fallback_cudart_companion_and_strata_targz(
     sg_art = sglang.resolve_release(_linux_nvidia_hw())
     assert sg_art.archive_type == "uv_venv"
     assert "sglang[all]" in sg_art.pip_packages
+
+
+def test_scan_local_engines_custom_dirs_and_launch_command(tmp_path: Path) -> None:
+    engines_dir = tmp_path / "managed_engines"
+    engines_dir.mkdir(parents=True)
+
+    llama_dir = tmp_path / "preinstalled" / "llama-cpp"
+    ik_dir = tmp_path / "preinstalled" / "ik_llama.cpp"
+    strata_dir = tmp_path / "preinstalled" / "strata"
+    ollama_dir = tmp_path / "preinstalled" / "ollama"
+    for d in (llama_dir, ik_dir, strata_dir, ollama_dir):
+        d.mkdir(parents=True)
+
+    llama_exe = llama_dir / "llama-server.exe"
+    ik_exe = ik_dir / "llama-server.exe"
+    strata_exe = strata_dir / "strata-server.exe"
+    ollama_exe = ollama_dir / "ollama.exe"
+    for exe in (llama_exe, ik_exe, strata_exe, ollama_exe):
+        exe.write_bytes(b"stub-binary")
+        exe.chmod(0o755)
+
+    discoveries = scan_local_engines(
+        engines_dir,
+        extra_dirs=[str(tmp_path / "preinstalled")],
+        include_system=False,
+    )
+    assert set(discoveries.keys()) >= {"llama.cpp", "ik_llama.cpp", "strata", "ollama"}
+    assert discoveries["llama.cpp"].source == "scanned"
+    assert Path(discoveries["llama.cpp"].executable_path) == llama_exe.resolve()
+    assert Path(discoveries["ik_llama.cpp"].executable_path) == ik_exe.resolve()
+    assert Path(discoveries["strata"].executable_path) == strata_exe.resolve()
+    assert Path(discoveries["ollama"].executable_path) == ollama_exe.resolve()
+
+    reg = EngineRegistry()
+    reg.sync_discovered_paths(
+        {k: v.executable_path for k, v in discoveries.items()},
+        {k: v.source for k, v in discoveries.items()},
+    )
+    win_hw = _win_nvidia_hw()
+    status = reg.list_status(win_hw, engines_dir)
+    by_id = {e["id"]: e for e in status["engines"]}
+    assert by_id["llama.cpp"]["installed"] is True
+    assert by_id["llama.cpp"]["install_source"] == "scanned"
+    assert by_id["llama.cpp"]["executable_path"] == str(llama_exe.resolve())
+    assert by_id["strata"]["installed"] is True
+    assert by_id["strata"]["install_source"] == "scanned"
+
+    model = ModelRecord(
+        id="demo",
+        name="demo",
+        local_path=str(tmp_path / "demo.gguf"),
+        format="gguf",
+    )
+    cmd = reg.get("llama.cpp").build_launch_command(
+        model, TuningParams(), "127.0.0.1", 8080, engines_dir
+    )
+    assert cmd[0] == str(llama_exe.resolve())
+
+
+async def test_fast_download_parallel_range_and_fallback(
+    tmp_path: Path, aiohttp_server
+) -> None:
+    payload = (b"AdrianServeRangeChunk-" * 24_000)[: 512 * 1024]
+    expected_sha = hashlib.sha256(payload).hexdigest()
+    range_requests = 0
+
+    async def handle_range_file(request: web.Request) -> web.Response:
+        nonlocal range_requests
+        range_hdr = request.headers.get("Range")
+        if range_hdr and range_hdr.startswith("bytes="):
+            range_requests += 1
+            spec = range_hdr.split("=", 1)[1]
+            start_s, end_s = spec.split("-", 1)
+            start = int(start_s)
+            end = int(end_s) if end_s else len(payload) - 1
+            end = min(end, len(payload) - 1)
+            body = payload[start : end + 1]
+            return web.Response(
+                status=206,
+                body=body,
+                headers={
+                    "Content-Length": str(len(body)),
+                    "Content-Range": f"bytes {start}-{end}/{len(payload)}",
+                    "Accept-Ranges": "bytes",
+                },
+            )
+        return web.Response(body=payload, headers={"Content-Length": str(len(payload))})
+
+    async def handle_no_range(request: web.Request) -> web.Response:
+        return web.Response(body=payload[:4096], headers={"Content-Length": "4096"})
+
+    app = web.Application()
+    app.router.add_get("/big.bin", handle_range_file)
+    app.router.add_get("/plain.bin", handle_no_range)
+    server = await aiohttp_server(app)
+
+    async with create_fast_session(connections=4) as session:
+        part_file = tmp_path / "big.bin.part"
+        progress_events = []
+        res = await fast_download_file(
+            session,
+            str(server.make_url("/big.bin")),
+            part_file,
+            connections=4,
+            min_parallel_bytes=64 * 1024,
+            chunk_size=64 * 1024,
+            on_progress=progress_events.append,
+        )
+        assert res.status == "completed"
+        assert res.active_connections > 1
+        assert range_requests > 2
+        assert part_file.read_bytes() == payload
+        assert hashlib.sha256(part_file.read_bytes()).hexdigest() == expected_sha
+        assert progress_events
+
+        plain_part = tmp_path / "plain.bin.part"
+        plain_res = await fast_download_file(
+            session,
+            str(server.make_url("/plain.bin")),
+            plain_part,
+            connections=4,
+            min_parallel_bytes=64 * 1024,
+        )
+        assert plain_res.status == "completed"
+        assert plain_part.read_bytes() == payload[:4096]

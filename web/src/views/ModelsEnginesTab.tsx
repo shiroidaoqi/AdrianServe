@@ -137,6 +137,11 @@ export function ModelsEnginesTab({
   const [scanDirsText, setScanDirsText] = useState('')
   const [scanning, setScanning] = useState(false)
 
+  // Scan local engines dialog
+  const [scanEngOpen, setScanEngOpen] = useState(false)
+  const [scanEngDirsText, setScanEngDirsText] = useState('')
+  const [scanningEngines, setScanningEngines] = useState(false)
+
   // Playground modal
   const [playgroundOpen, setPlaygroundOpen] = useState(false)
   const [pgModel, setPgModel] = useState(activeModel ?? '')
@@ -225,6 +230,43 @@ export function ModelsEnginesTab({
       toast.error(err instanceof ApiError ? err.message : 'Engine install failed')
     } finally {
       setBusyEngineId(null)
+    }
+  }
+
+  const handleCancelInstallEngine = async (id: string) => {
+    try {
+      await api.cancelEngineInstall(id)
+      const label = engines.find((e) => e.id === id)?.display_name ?? id
+      toast.info(fmtTemplate(t.models.installCancelledToast, { name: label }))
+      await onRefresh()
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.message : 'Cancel failed')
+    }
+  }
+
+  const handleScanLocalEngines = async () => {
+    const dirs = scanEngDirsText
+      .split(/\r?\n/)
+      .map((s) => s.trim())
+      .filter(Boolean)
+    setScanningEngines(true)
+    try {
+      const res = await api.scanEngines(dirs.length > 0 ? dirs : undefined)
+      const foundCount = res.found?.length ?? 0
+      const addedCount = res.added ?? 0
+      if (foundCount > 0) {
+        toast.success(
+          fmtTemplate(t.models.scanEnginesFoundToast, { found: foundCount, added: addedCount }),
+        )
+      } else {
+        toast.info(t.models.scanEnginesNoneToast)
+      }
+      setScanEngOpen(false)
+      await onRefresh()
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.message : 'Engine scan failed')
+    } finally {
+      setScanningEngines(false)
     }
   }
 
@@ -529,6 +571,43 @@ export function ModelsEnginesTab({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            <GlassDialog open={scanEngOpen} onOpenChange={setScanEngOpen}>
+              <GlassDialogTrigger
+                size="sm"
+                icon={<HugeiconsIcon icon={FolderSearchIcon} />}
+                iconPosition="start"
+              >
+                {t.models.scanEnginesBtn}
+              </GlassDialogTrigger>
+              <GlassDialogContent className="w-[min(34rem,calc(100%-2rem))]">
+                <GlassDialogIcon>
+                  <HugeiconsIcon icon={FolderSearchIcon} className="text-[#0A84FF]" />
+                </GlassDialogIcon>
+                <GlassDialogTitle>{t.models.scanEnginesTitle}</GlassDialogTitle>
+                <GlassDialogDescription>{t.models.scanEnginesDesc}</GlassDialogDescription>
+                <div className="min-h-0 overflow-y-auto p-0.5">
+                  <textarea
+                    rows={4}
+                    value={scanEngDirsText}
+                    onChange={(e) => setScanEngDirsText(e.target.value)}
+                    placeholder={t.models.scanEnginesPlaceholder}
+                    className="w-full rounded-2xl border-2 border-slate-900/12 bg-white/80 p-3 font-mono text-xs text-slate-900 outline-none transition-colors focus:border-[#0A84FF]"
+                  />
+                </div>
+                <GlassDialogFooter>
+                  <GlassDialogClose>{t.common.cancel}</GlassDialogClose>
+                  <GlassButton
+                    material="tinted"
+                    className="h-12 rounded-full bg-[#0088ff] px-5 text-[15px] font-semibold text-white"
+                    onClick={handleScanLocalEngines}
+                    disabled={scanningEngines}
+                  >
+                    {scanningEngines ? t.common.loading : t.models.scanEnginesAutoBtn}
+                  </GlassButton>
+                </GlassDialogFooter>
+              </GlassDialogContent>
+            </GlassDialog>
+
             <GlassDialog open={customOpen} onOpenChange={setCustomOpen}>
               <GlassDialogTrigger
                 size="sm"
@@ -799,15 +878,19 @@ export function ModelsEnginesTab({
           </div>
         </div>
 
-        {job?.kind === 'engine_install' && (
-          <div className="mt-4">
-            <EngineInstallProgress
-              job={job}
-              engineName={engines.find((e) => e.id === job.engine_id)?.display_name}
-              variant="banner"
-            />
-          </div>
-        )}
+        {job?.kind === 'engine_install' &&
+          (job.status === 'running' || job.status === 'failed') && (
+            <div className="mt-4">
+              <EngineInstallProgress
+                job={job}
+                engineName={engines.find((e) => e.id === job.engine_id)?.display_name}
+                variant="banner"
+                onCancel={
+                  job.engine_id ? () => void handleCancelInstallEngine(job.engine_id!) : undefined
+                }
+              />
+            </div>
+          )}
 
         <div className="mt-5 grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
           {engines.map((eng) => {
@@ -841,6 +924,10 @@ export function ModelsEnginesTab({
                         {isRec && (
                           <StatusPill tone="blue">{t.models.recommendedTag}</StatusPill>
                         )}
+                        {eng.installed &&
+                          (eng.install_source === 'system' || eng.install_source === 'scanned') && (
+                            <StatusPill tone="emerald">{t.models.detectedLocalTag}</StatusPill>
+                          )}
                         {eng.custom && (
                           <StatusPill tone="emerald">{t.models.customTag}</StatusPill>
                         )}
@@ -893,7 +980,11 @@ export function ModelsEnginesTab({
                     (engJob.status === 'running' ||
                       engJob.status === 'failed' ||
                       (engJob.status === 'completed' && !eng.installed)) && (
-                      <EngineInstallProgress job={engJob} variant="card" />
+                      <EngineInstallProgress
+                        job={engJob}
+                        variant="card"
+                        onCancel={() => void handleCancelInstallEngine(eng.id)}
+                      />
                     )}
 
                   {showWslNotice && (
@@ -907,8 +998,19 @@ export function ModelsEnginesTab({
                 </div>
 
                 <div className="mt-4 flex items-center justify-between gap-2 border-t border-slate-900/6 pt-3">
-                  <span className="truncate text-[11px] text-slate-400">
-                    {eng.upstream_repo || eng.base_url || eng.executable_path || eng.id}
+                  <span
+                    className="truncate font-mono text-[11px] text-slate-400"
+                    title={
+                      (eng.installed && eng.executable_path) ||
+                      eng.upstream_repo ||
+                      eng.base_url ||
+                      eng.id
+                    }
+                  >
+                    {(eng.installed && eng.executable_path) ||
+                      eng.upstream_repo ||
+                      eng.base_url ||
+                      eng.id}
                   </span>
                   <div className="flex shrink-0 items-center gap-1.5">
                     {!eng.installed && eng.supported && (

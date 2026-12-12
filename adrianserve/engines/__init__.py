@@ -14,6 +14,7 @@ from adrianserve.engines.installer import (
 from adrianserve.engines.llama_cpp import LlamaCppAdapter
 from adrianserve.engines.ollama import OllamaAdapter
 from adrianserve.engines.registry import EngineRegistry
+from adrianserve.engines.scanner import EngineDiscovery, scan_local_engines
 from adrianserve.engines.sglang import SGLangAdapter
 from adrianserve.engines.strata import StrataAdapter
 from adrianserve.engines.vllm import VllmAdapter
@@ -24,6 +25,7 @@ __all__ = [
     "CustomEngineAdapter",
     "EngineAdapter",
     "EngineCompatibility",
+    "EngineDiscovery",
     "EngineInstaller",
     "EngineRegistry",
     "IkLlamaCppAdapter",
@@ -36,4 +38,5 @@ __all__ = [
     "VllmAdapter",
     "safe_extract_tar",
     "safe_extract_zip",
+    "scan_local_engines",
 ]

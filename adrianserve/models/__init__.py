@@ -5,6 +5,12 @@ from adrianserve.models.downloader import (
     ModelDownloadManager,
     QuotaExceededError,
 )
+from adrianserve.models.fast_download import (
+    DownloadProgress,
+    DownloadResult,
+    create_fast_session,
+    fast_download_file,
+)
 from adrianserve.models.inspector import (
     InspectedRepo,
     InspectedVariant,
@@ -15,6 +21,8 @@ from adrianserve.models.scanner import GgufHeaderInfo, LocalWeightScanner, parse
 from adrianserve.models.sources import SourceRouter, SourceSpec
 
 __all__ = [
+    "DownloadProgress",
+    "DownloadResult",
     "GgufHeaderInfo",
     "InspectedRepo",
     "InspectedVariant",
@@ -26,5 +34,7 @@ __all__ = [
     "SearchedRepo",
     "SourceRouter",
     "SourceSpec",
+    "create_fast_session",
+    "fast_download_file",
     "parse_gguf_header",
 ]

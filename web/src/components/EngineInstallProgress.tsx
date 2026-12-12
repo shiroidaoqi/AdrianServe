@@ -39,10 +39,12 @@ export function EngineInstallProgress({
   job,
   engineName,
   variant = 'card',
+  onCancel,
 }: {
   job: EngineInstallJob
   engineName?: string
   variant?: 'card' | 'banner'
+  onCancel?: () => void
 }) {
   const { t } = useI18n()
   const status = job.status || 'running'
@@ -51,6 +53,7 @@ export function EngineInstallProgress({
   const pct = Math.max(0, Math.min(100, Math.round(job.progress ?? 0)))
   const isRunning = status === 'running'
   const isFailed = status === 'failed'
+  const isCancelled = status === 'cancelled'
   const isCompleted = status === 'completed'
   const isIndeterminate = isRunning && INDETERMINATE_STAGES.has(stageKey)
 
@@ -69,23 +72,34 @@ export function EngineInstallProgress({
   const speedLabel = formatSpeed(job.speed_bps)
   const etaVal = formatEta(job.eta_seconds)
   const etaLabel = etaVal ? fmtTemplate(t.models.etaLabel, { t: etaVal }) : null
-  const metricsParts = [downloadedLabel, speedLabel, etaLabel].filter(Boolean)
+  const streamBadge =
+    isRunning &&
+    stageKey === 'downloading' &&
+    typeof job.connections === 'number' &&
+    job.connections > 1
+      ? fmtTemplate(t.models.streamsBadge, { n: job.connections })
+      : null
+  const metricsParts = [downloadedLabel, speedLabel, etaLabel, streamBadge].filter(Boolean)
 
   const containerCls = isFailed
     ? 'border-rose-500/25 bg-rose-50/80 text-rose-800'
-    : isCompleted
-      ? 'border-emerald-500/25 bg-emerald-50/80 text-emerald-800'
-      : 'border-[#0A84FF]/20 bg-sky-50/80 text-slate-800'
+    : isCancelled
+      ? 'border-slate-900/12 bg-slate-100/80 text-slate-600'
+      : isCompleted
+        ? 'border-emerald-500/25 bg-emerald-50/80 text-emerald-800'
+        : 'border-[#0A84FF]/20 bg-sky-50/80 text-slate-800'
 
   const barFillCls = isFailed
     ? 'bg-rose-500'
-    : isCompleted
-      ? 'bg-emerald-500'
-      : isIndeterminate
-        ? 'animate-pulse bg-gradient-to-r from-[#0A84FF] via-[#38BDF8] to-[#6366F1]'
-        : 'bg-gradient-to-r from-[#0A84FF] to-[#38BDF8]'
+    : isCancelled
+      ? 'bg-slate-400'
+      : isCompleted
+        ? 'bg-emerald-500'
+        : isIndeterminate
+          ? 'animate-pulse bg-gradient-to-r from-[#0A84FF] via-[#38BDF8] to-[#6366F1]'
+          : 'bg-gradient-to-r from-[#0A84FF] to-[#38BDF8]'
 
-  const visualWidth = isFailed ? 100 : isCompleted ? 100 : Math.max(isIndeterminate ? 12 : 4, pct)
+  const visualWidth = isFailed || isCompleted ? 100 : isCancelled ? 0 : Math.max(isIndeterminate ? 12 : 4, pct)
 
   return (
     <div
@@ -101,27 +115,44 @@ export function EngineInstallProgress({
           {stageLabel}
           {fileSuffix}
         </span>
-        {!isFailed && (
-          <span className="shrink-0 font-mono font-semibold tabular-nums">{pct}%</span>
-        )}
+        <div className="flex shrink-0 items-center gap-2">
+          {!isFailed && !isCancelled && (
+            <span className="font-mono font-semibold tabular-nums">{pct}%</span>
+          )}
+          {isRunning && onCancel && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation()
+                onCancel()
+              }}
+              className="cursor-pointer rounded-full border border-slate-900/12 bg-white/80 px-2 py-0.5 text-[10px] font-semibold text-slate-700 transition hover:border-rose-300 hover:bg-rose-50 hover:text-rose-700"
+            >
+              {t.models.cancelInstallBtn}
+            </button>
+          )}
+        </div>
       </div>
 
-      <div className="mt-1.5 h-2 w-full overflow-hidden rounded-full bg-slate-900/10">
-        <div
-          className={`h-full rounded-full transition-all duration-300 ${barFillCls}`}
-          style={{ width: `${visualWidth}%` }}
-        />
-      </div>
+      {!isCancelled && (
+        <div className="mt-1.5 h-2 w-full overflow-hidden rounded-full bg-slate-900/10">
+          <div
+            className={`h-full rounded-full transition-all duration-300 ${barFillCls}`}
+            style={{ width: `${visualWidth}%` }}
+          />
+        </div>
+      )}
 
       {isFailed ? (
         <div className="mt-1.5 line-clamp-2 text-[11px] leading-snug text-rose-700">
           {job.error || job.message}
         </div>
       ) : (
-        (metricsParts.length > 0 || job.filename) && (
+        (metricsParts.length > 0 || job.filename) &&
+        !isCancelled && (
           <div className="mt-1.5 flex items-center justify-between gap-2 font-mono text-[10px] text-slate-600">
             <span className="truncate">{metricsParts.join(' · ') || '—'}</span>
-            {job.filename && <span className="max-w-[45%] truncate text-slate-400">{job.filename}</span>}
+            {job.filename && <span className="max-w-[40%] truncate text-slate-400">{job.filename}</span>}
           </div>
         )
       )}

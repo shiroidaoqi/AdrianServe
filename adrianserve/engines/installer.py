@@ -10,7 +10,6 @@ import shutil
 import subprocess
 import sys
 import tarfile
-import time
 import zipfile
 from collections.abc import Awaitable, Callable
 from pathlib import Path
@@ -19,6 +18,11 @@ from typing import Any
 import aiohttp
 
 from adrianserve.engines.base import EngineAdapter, ReleaseArtifact
+from adrianserve.models.fast_download import (
+    DownloadProgress,
+    create_fast_session,
+    fast_download_file,
+)
 
 ProgressCallback = Callable[[dict[str, Any]], Awaitable[None] | None]
 
@@ -144,12 +148,15 @@ class EngineInstaller:
         proxy_url: str | None = None,
         mirror_region: str = "auto",
         github_mirror: str | None = None,
+        connections: int = 6,
     ) -> None:
         self.engines_dir = Path(engines_dir).expanduser().resolve()
         self.engines_dir.mkdir(parents=True, exist_ok=True)
         self.proxy_url = proxy_url
         self.mirror_region = mirror_region
         self.github_mirror = github_mirror
+        self.connections = max(1, min(16, int(connections or 6)))
+        self._raw_asset_urls: dict[str, str] = {}
 
     async def _emit(self, cb: ProgressCallback | None, event: dict[str, Any]) -> None:
         if cb is None:
@@ -161,10 +168,12 @@ class EngineInstaller:
     def _asset_to_tuple(
         self, asset: dict[str, Any], default_sha: str | None = None
     ) -> tuple[str, str, str | None]:
-        dl_url = str(asset["browser_download_url"])
+        raw_url = str(asset["browser_download_url"])
         dl_url = rewrite_mirror_url(
-            dl_url, mirror_region=self.mirror_region, github_mirror=self.github_mirror
+            raw_url, mirror_region=self.mirror_region, github_mirror=self.github_mirror
         )
+        if dl_url != raw_url:
+            self._raw_asset_urls[dl_url] = raw_url
         digest: str | None = default_sha
         raw_digest = asset.get("digest")
         if isinstance(raw_digest, str) and raw_digest.startswith("sha256:"):
@@ -230,6 +239,9 @@ class EngineInstaller:
     ) -> tuple[tuple[str, str, str | None], list[tuple[str, str, str | None]]]:
         """Resolve primary release asset and optional companion archives (scanning prereleases if needed)."""
         headers = {"Accept": "application/vnd.github+json", "User-Agent": "AdrianServe/0.1"}
+        gh_tok = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
+        if gh_tok:
+            headers["Authorization"] = f"Bearer {gh_tok}"
         pattern = re.compile(artifact.asset_pattern or ".*", re.IGNORECASE)
 
         async with session.get(artifact.url, headers=headers, proxy=self.proxy_url) as resp:
@@ -285,16 +297,35 @@ class EngineInstaller:
     ) -> str:
         archive_path = target_dir / filename
         part_path = target_dir / f"{filename}.part"
-        hasher = hashlib.sha256()
-        downloaded = 0
+        ranges_path = target_dir / f"{filename}.part.ranges.json"
+        dl_span = max(1.0, (pct_end - pct_start) - 4.0)
 
-        async with client.get(dl_url, proxy=self.proxy_url) as resp:
-            resp.raise_for_status()
-            total = int(resp.headers.get("Content-Length", "0") or 0)
-            started_at = time.monotonic()
-            last_emit = 0.0
-            dl_span = max(1.0, (pct_end - pct_start) - 4.0)
+        await self._emit(
+            on_progress,
+            {
+                "type": "progress",
+                "engine_id": adapter.engine_id,
+                "stage": "downloading",
+                "filename": filename,
+                "file_index": file_index,
+                "file_count": file_count,
+                "downloaded_bytes": 0,
+                "total_bytes": 0,
+                "speed_bps": 0.0,
+                "eta_seconds": None,
+                "connections": self.connections,
+                "pct": round(pct_start, 1),
+            },
+        )
 
+        async def _on_fast_progress(prog: DownloadProgress) -> None:
+            total = prog.total_bytes
+            downloaded = prog.downloaded_bytes
+            overall_pct = (
+                pct_start + (downloaded / total * dl_span)
+                if total > 0
+                else pct_start + dl_span * 0.5
+            )
             await self._emit(
                 on_progress,
                 {
@@ -304,51 +335,47 @@ class EngineInstaller:
                     "filename": filename,
                     "file_index": file_index,
                     "file_count": file_count,
-                    "downloaded_bytes": 0,
+                    "downloaded_bytes": downloaded,
                     "total_bytes": total,
-                    "speed_bps": 0.0,
-                    "eta_seconds": None,
-                    "pct": round(pct_start, 1),
+                    "speed_bps": round(prog.speed_bps, 1),
+                    "eta_seconds": prog.eta_seconds,
+                    "connections": prog.active_connections,
+                    "pct": round(min(pct_end - 3.0, overall_pct), 1),
                 },
             )
 
-            with part_path.open("wb") as fh:
-                async for chunk in resp.content.iter_chunked(262_144):
-                    fh.write(chunk)
-                    hasher.update(chunk)
-                    downloaded += len(chunk)
-                    now = time.monotonic()
-                    if last_emit == 0.0 or now - last_emit >= 0.2 or (total > 0 and downloaded >= total):
-                        last_emit = now
-                        elapsed = max(0.05, now - started_at)
-                        speed_bps = downloaded / elapsed
-                        eta_seconds = (
-                            round((total - downloaded) / speed_bps, 1)
-                            if (total > 0 and speed_bps > 1.0 and downloaded < total)
-                            else 0.0
-                        )
-                        overall_pct = (
-                            pct_start + (downloaded / total * dl_span)
-                            if total > 0
-                            else pct_start + dl_span * 0.5
-                        )
-                        await self._emit(
-                            on_progress,
-                            {
-                                "type": "progress",
-                                "engine_id": adapter.engine_id,
-                                "stage": "downloading",
-                                "filename": filename,
-                                "file_index": file_index,
-                                "file_count": file_count,
-                                "downloaded_bytes": downloaded,
-                                "total_bytes": total,
-                                "speed_bps": round(speed_bps, 1),
-                                "eta_seconds": eta_seconds,
-                                "pct": round(min(pct_end - 3.0, overall_pct), 1),
-                            },
-                        )
-        os.replace(part_path, archive_path)
+        fallback_url = self._raw_asset_urls.get(dl_url)
+        try:
+            try:
+                dl_res = await fast_download_file(
+                    client,
+                    dl_url,
+                    part_path,
+                    proxy=self.proxy_url,
+                    connections=self.connections,
+                    on_progress=_on_fast_progress,
+                )
+            except (aiohttp.ClientError, TimeoutError):
+                if fallback_url and fallback_url != dl_url:
+                    part_path.unlink(missing_ok=True)
+                    ranges_path.unlink(missing_ok=True)
+                    dl_res = await fast_download_file(
+                        client,
+                        fallback_url,
+                        part_path,
+                        proxy=self.proxy_url,
+                        connections=self.connections,
+                        on_progress=_on_fast_progress,
+                    )
+                else:
+                    raise
+        except asyncio.CancelledError:
+            part_path.unlink(missing_ok=True)
+            ranges_path.unlink(missing_ok=True)
+            raise
+
+        downloaded = dl_res.downloaded_bytes
+        total = dl_res.total_bytes
 
         await self._emit(
             on_progress,
@@ -366,12 +393,13 @@ class EngineInstaller:
                 "pct": round(max(pct_start, pct_end - 2.0), 1),
             },
         )
-        actual_sha = hasher.hexdigest().lower()
+        actual_sha = (await asyncio.to_thread(_sha256_file, part_path)).lower()
         if expected_sha and actual_sha != expected_sha.lower():
-            archive_path.unlink(missing_ok=True)
+            part_path.unlink(missing_ok=True)
             raise ChecksumMismatchError(
                 f"SHA-256 mismatch for {filename}: expected {expected_sha}, got {actual_sha}"
             )
+        os.replace(part_path, archive_path)
 
         await self._emit(
             on_progress,
@@ -425,9 +453,9 @@ class EngineInstaller:
             return await self._install_uv_venv(adapter, artifact, target_dir, on_progress)
 
         owns_session = session is None
-        client = session or aiohttp.ClientSession(
-            timeout=aiohttp.ClientTimeout(total=1800),
-            trust_env=True,
+        client = session or create_fast_session(
+            connections=self.connections,
+            total_timeout=1800.0,
         )
         try:
             dl_url = artifact.url

@@ -81,7 +81,7 @@ class VllmAdapter(EngineAdapter):
         venv_python = self.engine_dir(engines_dir) / ".venv" / "bin" / "python"
         if venv_python.exists():
             return venv_python
-        return None
+        return self.discovered_executable()
 
     def build_launch_command(
         self,

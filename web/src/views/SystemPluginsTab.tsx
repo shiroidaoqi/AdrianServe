@@ -60,12 +60,29 @@ export function SystemPluginsTab({
   // Audit
   const [auditEvents, setAuditEvents] = useState<AuditEvent[]>([])
 
+  // Download acceleration & mirrors
+  const [mirrorRegion, setMirrorRegion] = useState<'auto' | 'global' | 'cn'>('auto')
+  const [downloadConnections, setDownloadConnections] = useState<number>(6)
+  const [githubMirror, setGithubMirror] = useState<string>('')
+  const [proxyUrl, setProxyUrl] = useState<string>('')
+
   const loadAll = async () => {
-    const [boostRes, intRes, audRes] = await Promise.all([
+    const [boostRes, intRes, audRes, dlRes] = await Promise.all([
       api.getBoostPreview().catch(() => null),
       api.getIntegrations().catch(() => null),
       api.getAudit(30).catch(() => null),
+      api.getDownloadSettings().catch(() => null),
     ])
+    if (dlRes) {
+      if (dlRes.mirror_region === 'auto' || dlRes.mirror_region === 'global' || dlRes.mirror_region === 'cn') {
+        setMirrorRegion(dlRes.mirror_region)
+      }
+      if (typeof dlRes.download_connections === 'number') {
+        setDownloadConnections(dlRes.download_connections)
+      }
+      setGithubMirror(dlRes.github_mirror ?? '')
+      setProxyUrl(dlRes.proxy_url ?? '')
+    }
     if (boostRes) {
       setBoostEnabled(Boolean(boostRes.enabled))
       setTargetsText((boostRes.targets ?? []).join(', '))
@@ -163,6 +180,22 @@ export function SystemPluginsTab({
       toast.success('Integrations saved')
     } catch (err) {
       toast.error(err instanceof ApiError ? err.message : 'Failed to update integrations')
+      throw err
+    }
+  }
+
+  const handleSaveDownloadSettings = async () => {
+    try {
+      await api.updateDownloadSettings({
+        mirror_region: mirrorRegion,
+        download_connections: downloadConnections,
+        github_mirror: githubMirror.trim(),
+        proxy_url: proxyUrl.trim(),
+      })
+      toast.success(t.system.downloadSavedToast)
+      await onRefresh()
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.message : 'Failed to save download settings')
       throw err
     }
   }
@@ -376,6 +409,102 @@ export function SystemPluginsTab({
           </div>
         </GlassCard>
       </div>
+
+      {/* Download Acceleration & Mirrors */}
+      <GlassCard className="p-6">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <CategoryIcon category="cloud" size={30} />
+            <div>
+              <h2 className="text-base font-semibold text-slate-900">
+                {t.system.downloadTitle}
+              </h2>
+              <p className="text-xs text-slate-500">{t.system.downloadDesc}</p>
+            </div>
+          </div>
+
+          <GlassActionButton
+            size="sm"
+            material="tinted"
+            className="bg-[#0A84FF] text-white"
+            icon={<HugeiconsIcon icon={PlayIcon} />}
+            pendingLabel={t.common.loading}
+            successLabel={t.common.ready}
+            onAction={handleSaveDownloadSettings}
+          >
+            {t.system.saveDownloadBtn}
+          </GlassActionButton>
+        </div>
+
+        <div className="mt-5 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="space-y-1.5">
+            <span className="text-xs font-semibold text-slate-600">
+              {t.system.mirrorRegionLabel}
+            </span>
+            <div>
+              <GlassTabs<'auto' | 'global' | 'cn'>
+                aria-label={t.system.mirrorRegionLabel}
+                size="sm"
+                value={mirrorRegion}
+                onValueChange={setMirrorRegion}
+                options={[
+                  { value: 'auto', label: t.onboarding.mirrorAuto },
+                  { value: 'global', label: 'Global' },
+                  { value: 'cn', label: 'CN' },
+                ]}
+              />
+            </div>
+          </div>
+
+          <div className="space-y-1.5">
+            <span className="text-xs font-semibold text-slate-600">
+              {t.system.connectionsLabel}
+            </span>
+            <div className="flex flex-wrap gap-1.5">
+              {[1, 4, 6, 8, 12].map((n) => (
+                <button
+                  key={n}
+                  type="button"
+                  onClick={() => setDownloadConnections(n)}
+                  className={`cursor-pointer rounded-full border px-3 py-1 text-xs font-semibold transition ${
+                    downloadConnections === n
+                      ? 'border-[#0A84FF] bg-[#0A84FF] text-white shadow-sm'
+                      : 'border-slate-900/10 bg-white/80 text-slate-700 hover:border-[#0A84FF]'
+                  }`}
+                >
+                  {n}x
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="space-y-1.5">
+            <span className="text-xs font-semibold text-slate-600">
+              {t.system.githubMirrorLabel}
+            </span>
+            <GlassInput
+              size="sm"
+              value={githubMirror}
+              onValueChange={setGithubMirror}
+              placeholder="https://ghfast.top"
+              className="w-full"
+            />
+          </div>
+
+          <div className="space-y-1.5">
+            <span className="text-xs font-semibold text-slate-600">
+              {t.system.proxyUrlLabel}
+            </span>
+            <GlassInput
+              size="sm"
+              value={proxyUrl}
+              onValueChange={setProxyUrl}
+              placeholder="http://127.0.0.1:7890"
+              className="w-full"
+            />
+          </div>
+        </div>
+      </GlassCard>
 
       {/* Optional Integrations & Reverse Proxy */}
       <GlassCard className="p-6">

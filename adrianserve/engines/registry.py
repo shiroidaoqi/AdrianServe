@@ -44,6 +44,20 @@ class EngineRegistry:
             if cfg.id and cfg.id not in self._builtin_ids:
                 self._adapters[cfg.id] = CustomEngineAdapter(cfg)
 
+    def sync_discovered_paths(
+        self,
+        paths: dict[str, str],
+        sources: dict[str, str] | None = None,
+    ) -> None:
+        """Apply discovered external/scanned binary paths to built-in adapters."""
+        src_map = sources or {}
+        for eid in self._builtin_ids:
+            adapter = self._adapters.get(eid)
+            if adapter is None:
+                continue
+            raw_path = paths.get(eid)
+            adapter.set_discovered_path(raw_path, src_map.get(eid, "scanned") if raw_path else None)
+
     def is_builtin(self, engine_id: str) -> bool:
         return engine_id in self._builtin_ids
 
@@ -80,6 +94,16 @@ class EngineRegistry:
             installed = adapter.is_installed(engines_dir)
             is_custom = isinstance(adapter, CustomEngineAdapter)
             kind = adapter.config.kind if is_custom else "builtin"
+            if is_custom:
+                exe_path = adapter.config.executable_path
+                inst_src = "custom" if installed else None
+            elif adapter.engine_id == "byo":
+                exe_path = None
+                inst_src = "external"
+            else:
+                exe = adapter.executable_path(engines_dir)
+                exe_path = str(exe) if exe else None
+                inst_src = adapter.install_source(engines_dir) if installed else None
             entries.append(
                 {
                     "id": adapter.engine_id,
@@ -89,6 +113,7 @@ class EngineRegistry:
                     "supported": compat.supported,
                     "backend_variant": compat.backend_variant,
                     "installed": installed,
+                    "install_source": inst_src,
                     "running": bool(running and active_engine == adapter.engine_id),
                     "warning": compat.warning or adapter.optional_warning,
                     "reason": compat.reason,
@@ -97,7 +122,7 @@ class EngineRegistry:
                     "kind": kind,
                     "base_url": adapter.config.base_url if is_custom else None,
                     "default_model": adapter.config.default_model if is_custom else None,
-                    "executable_path": adapter.config.executable_path if is_custom else None,
+                    "executable_path": exe_path,
                     "tuning_capabilities": adapter.tuning_capabilities().model_dump(mode="json"),
                 }
             )

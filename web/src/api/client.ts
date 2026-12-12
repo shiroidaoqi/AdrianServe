@@ -2,6 +2,7 @@ import type {
   AuditEvent,
   BenchmarkRun,
   BoostPreviewResponse,
+  DownloadSettings,
   DownloadsResponse,
   EngineInstallJob,
   EnginesResponse,
@@ -10,6 +11,7 @@ import type {
   ModelsResponse,
   ProposeTuningResponse,
   RecipeItem,
+  ScanEnginesResponse,
   SearchModelsResponse,
   SelfTestResponse,
   StatusResponse,
@@ -86,6 +88,8 @@ export const api = {
   completeOnboarding: (payload: {
     skip?: boolean
     mirror_region?: string
+    github_mirror?: string
+    download_connections?: number
     models_dir?: string
     engine_id?: string
     model_id?: string
@@ -102,6 +106,17 @@ export const api = {
 
   // Engines & Models & Downloads
   getEngines: () => request<EnginesResponse>('/engines'),
+  scanEngines: (directories?: string[]) =>
+    request<ScanEnginesResponse>('/engines/scan', {
+      method: 'POST',
+      body: JSON.stringify(directories && directories.length > 0 ? { directories } : {}),
+    }),
+  getDownloadSettings: () => request<DownloadSettings>('/settings/download'),
+  updateDownloadSettings: (payload: Partial<DownloadSettings>) =>
+    request<{ ok: boolean } & DownloadSettings>('/settings/download', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
   addCustomEngine: (payload: {
     display_name: string
     kind: 'openai_endpoint' | 'local_binary'
@@ -138,6 +153,14 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({}),
     }),
+  cancelEngineInstall: (id: string) =>
+    request<{ ok: boolean; engine_id: string; cancelled: boolean; job?: EngineInstallJob }>(
+      `/engines/${encodeURIComponent(id)}/install/cancel`,
+      {
+        method: 'POST',
+        body: JSON.stringify({}),
+      },
+    ),
   activateEngine: (id: string, payload: { model_id: string; quant?: string; base_url?: string }) =>
     request<{ ok: boolean; message?: string }>(`/engines/${encodeURIComponent(id)}/activate`, {
       method: 'POST',

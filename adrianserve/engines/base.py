@@ -65,6 +65,55 @@ class EngineAdapter(ABC):
     supported_formats: ClassVar[tuple[str, ...]]
     requires_isolation: bool = False
     optional_warning: str | None = None
+    _discovered_path: Path | None = None
+    _discovered_source: str | None = None
+
+    def set_discovered_path(
+        self, path: Path | str | None, source: str | None = None
+    ) -> None:
+        """Bind a locally discovered external/scanned executable path to this adapter."""
+        if not path:
+            self._discovered_path = None
+            self._discovered_source = None
+            return
+        self._discovered_path = Path(path).expanduser()
+        self._discovered_source = source or "scanned"
+
+    def discovered_executable(self) -> Path | None:
+        """Return the discovered external executable path if it still exists on disk."""
+        p = self._discovered_path
+        if p is not None and p.is_file():
+            return p
+        return None
+
+    def _has_managed_install(self, engines_dir: Path) -> bool:
+        """Return True if an artifact is installed directly under ``engines_dir / engine_id``."""
+        root = self.engine_dir(engines_dir)
+        if not root.exists():
+            return False
+        prev = self._discovered_path
+        try:
+            self._discovered_path = None
+            exe = self.executable_path(engines_dir)
+            if exe is None:
+                return False
+            try:
+                exe.resolve().relative_to(root.resolve())
+                return True
+            except ValueError:
+                return False
+        finally:
+            self._discovered_path = prev
+
+    def install_source(self, engines_dir: Path) -> str | None:
+        """Return 'managed', 'system', 'scanned', or None depending on where the binary lives."""
+        if self._has_managed_install(engines_dir):
+            return "managed"
+        if self.discovered_executable() is not None:
+            return self._discovered_source or "scanned"
+        if self.is_installed(engines_dir):
+            return "system"
+        return None
 
     @abstractmethod
     def check_compatibility(self, hw: HardwareProfile) -> EngineCompatibility:

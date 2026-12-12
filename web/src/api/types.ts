@@ -46,7 +46,7 @@ export type EngineInstallJob = {
   id?: string
   kind?: string
   engine_id?: string
-  status?: 'running' | 'completed' | 'failed' | string
+  status?: 'running' | 'completed' | 'failed' | 'cancelled' | string
   stage?: string
   progress?: number
   filename?: string | null
@@ -54,6 +54,7 @@ export type EngineInstallJob = {
   total_bytes?: number | null
   speed_bps?: number | null
   eta_seconds?: number | null
+  connections?: number | null
   file_index?: number | null
   file_count?: number | null
   message?: string
@@ -123,6 +124,7 @@ export type EngineInfo = {
   supported: boolean
   backend_variant?: string
   installed: boolean
+  install_source?: 'managed' | 'system' | 'scanned' | 'custom' | 'external' | string | null
   running: boolean
   warning?: string | null
   reason?: string | null
@@ -139,6 +141,19 @@ export type EngineInfo = {
 export type EnginesResponse = {
   engines: EngineInfo[]
   recommended_engine?: string
+}
+
+export type ScanEnginesResponse = EnginesResponse & {
+  ok: boolean
+  found: Array<{ engine_id: string; executable_path: string; source: string }>
+  added: number
+}
+
+export type DownloadSettings = {
+  mirror_region: 'auto' | 'global' | 'cn' | string
+  github_mirror: string
+  proxy_url: string
+  download_connections: number
 }
 
 export type ModelCatalogItem = {

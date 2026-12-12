@@ -159,11 +159,14 @@ function ConsoleShell() {
               message: msg.message,
               error: msg.error,
             }
-            setStatus((prev) => (prev ? { ...prev, job: jobPatch } : prev))
+            const isCancelled = msg.status === 'cancelled'
+            setStatus((prev) => (prev ? { ...prev, job: isCancelled ? null : jobPatch } : prev))
             setEngines((prev) =>
-              prev.map((e) => (e.id === msg.engine_id ? { ...e, install_job: jobPatch } : e)),
+              prev.map((e) =>
+                e.id === msg.engine_id ? { ...e, install_job: isCancelled ? null : jobPatch } : e,
+              ),
             )
-            if (msg.status === 'completed' || msg.status === 'failed') {
+            if (msg.status === 'completed' || msg.status === 'failed' || isCancelled) {
               pollNow()
             }
             return
