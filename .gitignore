@@ -1,0 +1,36 @@
+# Python / Virtual Environments
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+dist/
+build/
+.pytest_cache/
+.ruff_cache/
+
+# Node / Web UI
+web/node_modules/
+web/.vite/
+*.tsbuildinfo
+
+# Local runtime state & databases
+.adrianserve/
+*.db
+*.db*
+*.log
+*.part
+
+# Model weights & binaries (never commit)
+*.gguf
+*.safetensors
+*.strata
+*.exe
+*.dll
+*.so
+*.dylib
+
+# OS / Editor
+.DS_Store
+Thumbs.db

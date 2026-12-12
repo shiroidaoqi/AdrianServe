@@ -1,0 +1,84 @@
+[build-system]
+requires = ["hatchling>=1.25"]
+build-backend = "hatchling.build"
+
+[project]
+name = "adrianserve"
+version = "0.1.0"
+description = "Cross-platform local LLM inference control plane with hardware-aware solver, smart model hub, tuning firewall, and Liquid Glass UI"
+readme = "README.md"
+license = "Apache-2.0"
+requires-python = ">=3.11"
+authors = [
+    { name = "AdrianServe Contributors" },
+]
+keywords = ["llm", "inference", "llama-cpp", "vllm", "gguf", "local-ai", "mcp"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "License :: OSI Approved :: Apache Software License",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+]
+dependencies = [
+    "aiohttp>=3.10",
+    "pyyaml>=6.0",
+    "jsonschema>=4.23",
+    "pydantic>=2.9",
+    "psutil>=6.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.3",
+    "pytest-asyncio>=0.24",
+    "pytest-aiohttp>=1.0.5",
+    "ruff>=0.8",
+]
+tray-win = [
+    "pystray>=0.19",
+    "pillow>=10.4",
+    "pywin32>=306; sys_platform == 'win32'",
+]
+
+[project.scripts]
+adrianserve = "adrianserve.cli:main"
+
+[project.urls]
+Homepage = "https://github.com/shiroidaoqi/AdrianServe"
+Repository = "https://github.com/shiroidaoqi/AdrianServe"
+Issues = "https://github.com/shiroidaoqi/AdrianServe/issues"
+
+[tool.hatch.build.targets.wheel]
+packages = ["adrianserve"]
+include = [
+    "adrianserve/web_dist/**",
+    "adrianserve/catalog/*.yaml",
+]
+
+[tool.hatch.build.targets.wheel.force-include]
+"schema" = "adrianserve/_bundled_data/schema"
+"recipes" = "adrianserve/_bundled_data/recipes"
+
+[tool.hatch.build.targets.sdist]
+include = [
+    "adrianserve/**",
+    "schema/*.json",
+    "recipes/*.yaml",
+    "LICENSE",
+    "NOTICE",
+    "THIRD_PARTY_NOTICES.md",
+    "SECURITY.md",
+    "CONTRIBUTING.md",
+]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]
+
+[tool.ruff]
+target-version = "py311"
+line-length = 100

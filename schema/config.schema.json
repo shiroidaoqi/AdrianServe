@@ -1,0 +1,97 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://adrianserve.dev/schema/config.schema.json",
+  "title": "AdrianServe Application Configuration",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "version": { "type": "string" },
+    "server": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "host": { "type": "string", "minLength": 1 },
+        "port": { "type": "integer", "minimum": 1, "maximum": 65535 },
+        "engine_port": { "type": "integer", "minimum": 1, "maximum": 65535 },
+        "cors_origins": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "auth": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "mode": { "type": "string", "enum": ["local_bypass", "password"] },
+        "password_hash": { "type": ["string", "null"] },
+        "session_ttl_hours": { "type": "integer", "minimum": 1, "maximum": 720 }
+      }
+    },
+    "storage": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "data_dir": { "type": "string" },
+        "models_dir": { "type": "string" },
+        "engines_dir": { "type": "string" }
+      }
+    },
+    "mirror": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "region": { "type": "string", "enum": ["auto", "global", "cn"] },
+        "custom_hf_endpoint": { "type": ["string", "null"] },
+        "proxy_url": { "type": ["string", "null"] }
+      }
+    },
+    "active_engine": { "type": ["string", "null"] },
+    "active_model_id": { "type": ["string", "null"] },
+    "tuning": {
+      "$ref": "tuning_patch.schema.json"
+    },
+    "lifecycle": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "idle_unload_minutes": { "type": "integer", "minimum": 0, "maximum": 1440 },
+        "game_mode_locked": { "type": "boolean" }
+      }
+    },
+    "boost_mode": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "dry_run_default": { "type": "boolean" },
+        "targets": { "type": "array", "items": { "type": "string" } },
+        "whitelist": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "agent_policy": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "tuning_enabled": { "type": "boolean" },
+        "auto_download": { "type": "boolean" },
+        "download_quota_gb": { "type": "number", "minimum": 0.0, "maximum": 2000.0 },
+        "max_auto_tune_trials": { "type": "integer", "minimum": 1, "maximum": 30 }
+      }
+    },
+    "integrations": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "new_api": { "type": "object" },
+        "prometheus": { "type": "object" },
+        "webhook": { "type": "object" }
+      }
+    },
+    "onboarding": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "completed": { "type": "boolean" },
+        "step": { "type": "integer", "minimum": 0, "maximum": 10 }
+      }
+    }
+  }
+}

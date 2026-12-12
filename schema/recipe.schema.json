@@ -1,0 +1,109 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://adrianserve.dev/schema/recipe.schema.json",
+  "title": "AdrianServe Community Tuning Recipe",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "id",
+    "title",
+    "hardware",
+    "model",
+    "engine_id",
+    "tuning"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "string",
+      "const": "1.0"
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9\\-_]{2,80}$"
+    },
+    "title": {
+      "type": "string",
+      "minLength": 3,
+      "maxLength": 140
+    },
+    "description": {
+      "type": "string",
+      "maxLength": 1000
+    },
+    "contributor": {
+      "type": "string",
+      "maxLength": 80
+    },
+    "hardware": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["gpu_vendor", "vram_mib", "ram_mib", "os", "backend"],
+      "properties": {
+        "gpu_vendor": {
+          "type": "string",
+          "enum": ["nvidia", "amd", "intel", "apple", "none"]
+        },
+        "gpu_name_pattern": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "vram_mib": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1048576
+        },
+        "ram_mib": {
+          "type": "integer",
+          "minimum": 1024,
+          "maximum": 4194304
+        },
+        "os": {
+          "type": "string",
+          "enum": ["windows", "linux", "macos", "any"]
+        },
+        "backend": {
+          "type": "string",
+          "enum": ["cuda", "rocm", "vulkan", "sycl", "metal", "cpu"]
+        }
+      }
+    },
+    "model": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["model_id", "quant"],
+      "properties": {
+        "model_id": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "repo_id": { "type": "string", "maxLength": 200 },
+        "quant": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "format": { "type": "string", "enum": ["gguf", "safetensors", "strata"] }
+      }
+    },
+    "engine_id": {
+      "type": "string",
+      "enum": ["llama.cpp", "ik_llama.cpp", "strata", "vllm", "byo"]
+    },
+    "tuning": {
+      "$ref": "tuning_patch.schema.json"
+    },
+    "expected_tok_s": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "gen_min": { "type": "number", "minimum": 0 },
+        "gen_max": { "type": "number", "minimum": 0 },
+        "prompt_min": { "type": "number", "minimum": 0 },
+        "prompt_max": { "type": "number", "minimum": 0 }
+      }
+    },
+    "tags": {
+      "type": "array",
+      "maxItems": 12,
+      "items": { "type": "string", "maxLength": 40 }
+    },
+    "notes": {
+      "type": "string",
+      "maxLength": 1500
+    }
+  }
+}

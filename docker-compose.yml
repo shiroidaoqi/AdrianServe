@@ -1,0 +1,18 @@
+services:
+  adrianserve:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: adrianserve
+    ports:
+      - "127.0.0.1:8088:8088"
+    volumes:
+      - adrianserve_data:/data
+    restart: unless-stopped
+    environment:
+      - ADRIANSERVE_DATA_DIR=/data
+      - ADRIANSERVE_AUTO_PASSWORD=1
+      - ADRIANSERVE_PASSWORD=${ADRIANSERVE_PASSWORD:-}
+
+volumes:
+  adrianserve_data:

@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <defs>
+    <linearGradient id="as-bg" x1="8" y1="6" x2="56" y2="58" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#F8FBFF" />
+      <stop offset="55%" stop-color="#E8F1FF" />
+      <stop offset="100%" stop-color="#DDE7FF" />
+    </linearGradient>
+    <linearGradient id="as-left" x1="16" y1="12" x2="34" y2="50" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#38BDF8" />
+      <stop offset="55%" stop-color="#0A84FF" />
+      <stop offset="100%" stop-color="#4F46E5" />
+    </linearGradient>
+    <linearGradient id="as-right" x1="32" y1="12" x2="49" y2="50" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#93C5FD" />
+      <stop offset="50%" stop-color="#6366F1" />
+      <stop offset="100%" stop-color="#8B5CF6" />
+    </linearGradient>
+    <linearGradient id="as-bridge" x1="22" y1="36" x2="43" y2="41" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#E0F2FE" />
+      <stop offset="50%" stop-color="#FFFFFF" />
+      <stop offset="100%" stop-color="#DDD6FE" />
+    </linearGradient>
+  </defs>
+  <rect x="4" y="4" width="56" height="56" rx="16" fill="url(#as-bg)" stroke="#FFFFFF" stroke-width="2" />
+  <path d="M32 12L15.5 49.5H24.2L32 30.8V12Z" fill="url(#as-left)" />
+  <path d="M32 12L48.5 49.5H39.8L32 30.8V12Z" fill="url(#as-right)" fill-opacity="0.9" />
+  <path d="M24.8 36.2H39.2L37.1 41.2H26.9L24.8 36.2Z" fill="url(#as-bridge)" />
+  <path d="M32 12L28.5 23.5L32 30.8L35.5 23.5L32 12Z" fill="#FFFFFF" fill-opacity="0.45" />
+</svg>

@@ -1,0 +1,26 @@
+AdrianServe
+Copyright 2026 AdrianServe Contributors
+
+This product includes software developed by the AdrianServe project.
+
+===============================================================================
+Third-Party Software Notices and Attributions
+===============================================================================
+
+1. bilalgursen/liquid-glass
+   Copyright (c) bilalgursen and contributors
+   Licensed under the MIT License
+   https://github.com/bilalgursen/liquid-glass
+
+2. vercel-labs/ui (@ui-sdk/core, @ui-sdk/react)
+   Copyright (c) Vercel, Inc.
+   Licensed under the Apache License, Version 2.0
+
+3. Hugeicons (@hugeicons/react, @hugeicons/core-free-icons)
+   Copyright (c) Hugeicons
+   Licensed under the MIT License
+
+4. aiohttp
+   Copyright (c) aiohttp contributors
+   Licensed under the Apache License, Version 2.0
+   https://github.com/aio-libs/aiohttp

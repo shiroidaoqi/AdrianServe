@@ -1,0 +1,41 @@
+schema_version: "1.0"
+id: amd-rx-7900xtx-24gb-linux
+title: "AMD Radeon RX 7900 XTX 24GB Linux — ROCm / Vulkan 24B"
+description: "RDNA3 24GB Linux workstation profile targeting Mistral-Small-24B or Qwen2.5-Coder-14B with ROCm or Vulkan backend."
+contributor: "adrianserve-community"
+hardware:
+  gpu_vendor: amd
+  gpu_name_pattern: "7900 XTX|7900 XT|Radeon RX 7900"
+  vram_mib: 24576
+  ram_mib: 65536
+  os: linux
+  backend: rocm
+model:
+  model_id: mistral-small-24b
+  repo_id: "bartowski/Mistral-Small-24B-Instruct-2501-GGUF"
+  quant: Q4_K_M
+  format: gguf
+engine_id: llama.cpp
+tuning:
+  ctx_size: 16384
+  gpu_layers: -1
+  kv_cache_k: f16
+  kv_cache_v: f16
+  flash_attn: true
+  vram_reserve_mib: 512
+  batch_size: 1024
+  ubatch_size: 512
+  threads: 12
+  parallel: 1
+  temperature_default: 0.3
+expected_tok_s:
+  gen_min: 34.0
+  gen_max: 48.0
+  prompt_min: 500.0
+  prompt_max: 950.0
+tags:
+  - linux
+  - amd
+  - rocm
+  - 24gb-vram
+notes: "Use llama.cpp ROCm or Vulkan build depending on distro kernel driver availability."

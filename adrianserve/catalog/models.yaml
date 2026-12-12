@@ -1,0 +1,241 @@
+schema_version: "1.0"
+models:
+  - id: qwen3-8b
+    name: Qwen3-8B
+    family: qwen3
+    description: "Versatile 8.2B open-weight model with strong reasoning, tool-use, and multilingual support."
+    license_spdx: Apache-2.0
+    license_url: "https://www.apache.org/licenses/LICENSE-2.0"
+    hf_repo: "Qwen/Qwen3-8B-GGUF"
+    ms_repo: "Qwen/Qwen3-8B-GGUF"
+    format: gguf
+    total_params_b: 8.2
+    active_params_b: 8.2
+    is_moe: false
+    layers: 36
+    kv_heads: 8
+    head_dim: 128
+    default_ctx: 16384
+    recommended_engines: ["llama.cpp", "ik_llama.cpp"]
+    tags: ["chat", "reasoning", "tools", "8gb-friendly"]
+    quants:
+      - quant: Q4_K_M
+        size_bytes: 5030000000
+        bpw: 4.85
+        filename_hint: "Qwen3-8B-Q4_K_M.gguf"
+      - quant: Q5_K_M
+        size_bytes: 5850000000
+        bpw: 5.65
+        filename_hint: "Qwen3-8B-Q5_K_M.gguf"
+      - quant: Q8_0
+        size_bytes: 8710000000
+        bpw: 8.50
+        filename_hint: "Qwen3-8B-Q8_0.gguf"
+
+  - id: qwen3-30b-a3b
+    name: Qwen3-30B-A3B (MoE)
+    family: qwen3-moe
+    description: "Sparse Mixture-of-Experts (30.5B total, 3.3B active per token). Ideal for hybrid GPU+CPU offload on 8GB+ GPUs or full GPU on 24GB."
+    license_spdx: Apache-2.0
+    license_url: "https://www.apache.org/licenses/LICENSE-2.0"
+    hf_repo: "Qwen/Qwen3-30B-A3B-GGUF"
+    ms_repo: "Qwen/Qwen3-30B-A3B-GGUF"
+    format: gguf
+    total_params_b: 30.5
+    active_params_b: 3.3
+    is_moe: true
+    layers: 48
+    kv_heads: 4
+    head_dim: 128
+    default_ctx: 16384
+    recommended_engines: ["ik_llama.cpp", "llama.cpp", "strata"]
+    tags: ["moe", "fast", "coding", "hybrid-offload"]
+    quants:
+      - quant: Q4_K_M
+        size_bytes: 18600000000
+        bpw: 4.85
+        filename_hint: "Qwen3-30B-A3B-Q4_K_M.gguf"
+      - quant: IQ4_XS
+        size_bytes: 16400000000
+        bpw: 4.25
+        filename_hint: "Qwen3-30B-A3B-IQ4_XS.gguf"
+      - quant: Q6_K
+        size_bytes: 25100000000
+        bpw: 6.56
+        filename_hint: "Qwen3-30B-A3B-Q6_K.gguf"
+
+  - id: qwen2.5-coder-14b
+    name: Qwen2.5-Coder-14B-Instruct
+    family: qwen2.5
+    description: "Dedicated 14.7B coding model excelling at IDE autocomplete, refactoring, and repository synthesis."
+    license_spdx: Apache-2.0
+    license_url: "https://www.apache.org/licenses/LICENSE-2.0"
+    hf_repo: "Qwen/Qwen2.5-Coder-14B-Instruct-GGUF"
+    ms_repo: "Qwen/Qwen2.5-Coder-14B-Instruct-GGUF"
+    format: gguf
+    total_params_b: 14.7
+    active_params_b: 14.7
+    is_moe: false
+    layers: 48
+    kv_heads: 8
+    head_dim: 128
+    default_ctx: 32768
+    recommended_engines: ["llama.cpp", "ik_llama.cpp"]
+    tags: ["coding", "ide", "16gb-friendly"]
+    quants:
+      - quant: Q4_K_M
+        size_bytes: 8990000000
+        bpw: 4.85
+        filename_hint: "qwen2.5-coder-14b-instruct-q4_k_m.gguf"
+      - quant: Q5_K_M
+        size_bytes: 10500000000
+        bpw: 5.65
+        filename_hint: "qwen2.5-coder-14b-instruct-q5_k_m.gguf"
+      - quant: Q8_0
+        size_bytes: 15700000000
+        bpw: 8.50
+        filename_hint: "qwen2.5-coder-14b-instruct-q8_0.gguf"
+
+  - id: deepseek-r1-distill-qwen-14b
+    name: DeepSeek-R1-Distill-Qwen-14B
+    family: deepseek-r1
+    description: "Chain-of-thought reasoning 14B model distilled from DeepSeek-R1 onto the Qwen-14B backbone."
+    license_spdx: MIT
+    license_url: "https://opensource.org/licenses/MIT"
+    hf_repo: "bartowski/DeepSeek-R1-Distill-Qwen-14B-GGUF"
+    ms_repo: "deepseek-ai/DeepSeek-R1-Distill-Qwen-14B"
+    format: gguf
+    total_params_b: 14.7
+    active_params_b: 14.7
+    is_moe: false
+    layers: 48
+    kv_heads: 8
+    head_dim: 128
+    default_ctx: 16384
+    recommended_engines: ["llama.cpp", "ik_llama.cpp"]
+    tags: ["reasoning", "math", "code"]
+    quants:
+      - quant: Q4_K_M
+        size_bytes: 8990000000
+        bpw: 4.85
+        filename_hint: "DeepSeek-R1-Distill-Qwen-14B-Q4_K_M.gguf"
+      - quant: Q5_K_M
+        size_bytes: 10500000000
+        bpw: 5.65
+        filename_hint: "DeepSeek-R1-Distill-Qwen-14B-Q5_K_M.gguf"
+
+  - id: llama-3.1-8b-instruct
+    name: Llama-3.1-8B-Instruct
+    family: llama3
+    description: "Meta's fast 8B instruction-tuned model with 128K context window and broad tool ecosystem support."
+    license_spdx: Llama-3.1
+    license_url: "https://llama.meta.com/llama3_1/license/"
+    hf_repo: "bartowski/Meta-Llama-3.1-8B-Instruct-GGUF"
+    ms_repo: "LLM-Research/Meta-Llama-3.1-8B-Instruct"
+    format: gguf
+    total_params_b: 8.03
+    active_params_b: 8.03
+    is_moe: false
+    layers: 32
+    kv_heads: 8
+    head_dim: 128
+    default_ctx: 16384
+    recommended_engines: ["llama.cpp", "ik_llama.cpp"]
+    tags: ["general", "tools", "8gb-friendly"]
+    quants:
+      - quant: Q4_K_M
+        size_bytes: 4920000000
+        bpw: 4.85
+        filename_hint: "Meta-Llama-3.1-8B-Instruct-Q4_K_M.gguf"
+      - quant: Q6_K
+        size_bytes: 6600000000
+        bpw: 6.56
+        filename_hint: "Meta-Llama-3.1-8B-Instruct-Q6_K.gguf"
+      - quant: Q8_0
+        size_bytes: 8540000000
+        bpw: 8.50
+        filename_hint: "Meta-Llama-3.1-8B-Instruct-Q8_0.gguf"
+
+  - id: gemma-3-12b-it
+    name: Gemma-3-12B-IT
+    family: gemma3
+    description: "Google Gemma 3 12B instruction-tuned multimodal-ready model with high efficiency and crisp prose."
+    license_spdx: Gemma
+    license_url: "https://ai.google.dev/gemma/terms"
+    hf_repo: "bartowski/google_gemma-3-12b-it-GGUF"
+    ms_repo: "google/gemma-3-12b-it"
+    format: gguf
+    total_params_b: 12.2
+    active_params_b: 12.2
+    is_moe: false
+    layers: 48
+    kv_heads: 8
+    head_dim: 256
+    default_ctx: 16384
+    recommended_engines: ["llama.cpp"]
+    tags: ["vision", "multilingual", "12gb-friendly"]
+    quants:
+      - quant: Q4_K_M
+        size_bytes: 7300000000
+        bpw: 4.85
+        filename_hint: "google_gemma-3-12b-it-Q4_K_M.gguf"
+      - quant: Q5_K_M
+        size_bytes: 8500000000
+        bpw: 5.65
+        filename_hint: "google_gemma-3-12b-it-Q5_K_M.gguf"
+
+  - id: mistral-small-24b
+    name: Mistral-Small-24B-Instruct-2501
+    family: mistral
+    description: "High-accuracy 24B dense instruct model tailored for 24GB GPUs and structured function calling."
+    license_spdx: Apache-2.0
+    license_url: "https://www.apache.org/licenses/LICENSE-2.0"
+    hf_repo: "bartowski/Mistral-Small-24B-Instruct-2501-GGUF"
+    ms_repo: "mistralai/Mistral-Small-24B-Instruct-2501"
+    format: gguf
+    total_params_b: 23.6
+    active_params_b: 23.6
+    is_moe: false
+    layers: 40
+    kv_heads: 8
+    head_dim: 128
+    default_ctx: 16384
+    recommended_engines: ["llama.cpp", "vllm"]
+    tags: ["tools", "structured-output", "24gb"]
+    quants:
+      - quant: Q4_K_M
+        size_bytes: 14330000000
+        bpw: 4.85
+        filename_hint: "Mistral-Small-24B-Instruct-2501-Q4_K_M.gguf"
+      - quant: Q5_K_M
+        size_bytes: 16800000000
+        bpw: 5.65
+        filename_hint: "Mistral-Small-24B-Instruct-2501-Q5_K_M.gguf"
+
+  - id: phi-4-14b
+    name: Phi-4-14B
+    family: phi4
+    description: "Microsoft Phi-4 14B dense model with strong STEM, logic, and concise instruction following."
+    license_spdx: MIT
+    license_url: "https://opensource.org/licenses/MIT"
+    hf_repo: "bartowski/phi-4-GGUF"
+    ms_repo: "LLM-Research/phi-4"
+    format: gguf
+    total_params_b: 14.7
+    active_params_b: 14.7
+    is_moe: false
+    layers: 40
+    kv_heads: 10
+    head_dim: 128
+    default_ctx: 16384
+    recommended_engines: ["llama.cpp", "ik_llama.cpp"]
+    tags: ["stem", "reasoning", "mit"]
+    quants:
+      - quant: Q4_K_M
+        size_bytes: 9050000000
+        bpw: 4.85
+        filename_hint: "phi-4-Q4_K_M.gguf"
+      - quant: Q6_K
+        size_bytes: 12100000000
+        bpw: 6.56
+        filename_hint: "phi-4-Q6_K.gguf"

@@ -1,0 +1,96 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://adrianserve.dev/schema/tuning_patch.schema.json",
+  "title": "AdrianServe Tuning Patch",
+  "description": "Strict whitelist schema for safe inference engine tuning patches.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "ctx_size": {
+      "type": "integer",
+      "minimum": 512,
+      "maximum": 262144
+    },
+    "gpu_layers": {
+      "type": "integer",
+      "minimum": -1,
+      "maximum": 512
+    },
+    "kv_cache_k": {
+      "type": "string",
+      "enum": ["f16", "q8_0", "q4_0", "q4_1", "q5_0", "q5_1", "bf16"]
+    },
+    "kv_cache_v": {
+      "type": "string",
+      "enum": ["f16", "q8_0", "q4_0", "q4_1", "q5_0", "q5_1", "bf16"]
+    },
+    "flash_attn": {
+      "type": "boolean"
+    },
+    "vram_reserve_mib": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 16384
+    },
+    "batch_size": {
+      "type": "integer",
+      "minimum": 32,
+      "maximum": 16384
+    },
+    "ubatch_size": {
+      "type": "integer",
+      "minimum": 16,
+      "maximum": 8192
+    },
+    "threads": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 512
+    },
+    "parallel": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 128
+    },
+    "moe_offload_rules": {
+      "type": "array",
+      "maxItems": 32,
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256,
+        "pattern": "^[^;|&`$\\n\\r]+$"
+      }
+    },
+    "gpu_memory_utilization": {
+      "type": "number",
+      "minimum": 0.1,
+      "maximum": 0.99
+    },
+    "tensor_parallel_size": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 16
+    },
+    "speculative_draft_max": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 64
+    },
+    "temperature_default": {
+      "type": "number",
+      "minimum": 0.0,
+      "maximum": 2.0
+    },
+    "extra_safe_flags": {
+      "type": "array",
+      "maxItems": 24,
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 128,
+        "pattern": "^(?!--(?:host|port|api-key|model)(?:=|$))(?!.*(?:;|\\||&|`|\\$|\\n|\\r|\\.\\.)).*$"
+      }
+    }
+  }
+}
