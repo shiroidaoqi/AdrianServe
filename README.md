@@ -1,91 +1,161 @@
-# AdrianServe
+<div align="center">
 
-**Cross-platform local LLM inference control plane** — Hardware-aware VRAM solver, 3-source model hub, engine-aware Tuning Lab & 5-step onboarding, transactional tuning firewall with automatic LKG rollback, native MCP server, and an Apple-grade Liquid Glass web console.
+<img src="docs/assets/hero-banner.png" alt="AdrianServe" width="100%" />
 
-[English](README.md) | [简体中文](README.zh-CN.md)
+<br />
+
+<h1>AdrianServe</h1>
+
+<p>
+  <strong>跨平台本地大模型推理控制平面</strong><br />
+  <sub>硬件感知显存求解 · 引擎感知调优 · 三源模型中心 · 原生 MCP 服务端 · Apple 级液态玻璃工作台</sub>
+</p>
+
+<p>
+  <a href="https://github.com/shiroidaoqi/AdrianServe/actions/workflows/ci.yml">
+    <img src="https://img.shields.io/github/actions/workflow/status/shiroidaoqi/AdrianServe/ci.yml?branch=main&style=flat-square&label=CI&logo=github" alt="CI Status" />
+  </a>
+  <img src="https://img.shields.io/badge/Python-3.11%2B-3776AB?style=flat-square&logo=python&logoColor=white" alt="Python 3.11+" />
+  <a href="LICENSE">
+    <img src="https://img.shields.io/badge/License-Apache--2.0-0A84FF?style=flat-square" alt="License Apache-2.0" />
+  </a>
+  <img src="https://img.shields.io/badge/Engines-7%2B%20%26%20Custom-6366F1?style=flat-square" alt="7+ Engines" />
+  <img src="https://img.shields.io/badge/MCP-9%20Atomic%20Tools-10B981?style=flat-square" alt="MCP 9 Tools" />
+</p>
+
+<p>
+  <strong>简体中文</strong> &nbsp;|&nbsp; <a href="README.en.md">English</a>
+</p>
+
+<p>
+  <a href="#液态玻璃工作台一览">工作台预览</a> &nbsp;·&nbsp;
+  <a href="#为什么选择-adrianserve">核心亮点</a> &nbsp;·&nbsp;
+  <a href="#系统架构">系统架构</a> &nbsp;·&nbsp;
+  <a href="#30-秒极速部署与-3-分钟上手">30 秒部署</a> &nbsp;·&nbsp;
+  <a href="#推理引擎与调优能力矩阵">引擎矩阵</a> &nbsp;·&nbsp;
+  <a href="#ai-编程助手-mcp-接入">MCP 接入</a>
+</p>
+
+</div>
 
 ---
 
-## Key Capabilities
+## 液态玻璃工作台一览
 
-- **Hardware-Aware `ProfileSolver` (`green / yellow / red`)**: Probes NVIDIA (`cuda`), AMD (`rocm`/`vulkan`), Intel (`sycl`/`vulkan`), and CPU SIMD (`avx2`/`avx512`/`neon`) to compute exact weight + KV-cache + OS compositor headroom (`768 MiB` Windows DWM / `512 MiB` Linux desktop / `256 MiB` headless) and automatic MoE hybrid CPU+GPU offload plans.
-- **Engine-Aware 5-Step Onboarding & Beginner-Friendly Tuning Lab**: Guides first-time users through hardware scan, Hugging Face / ModelScope mirror latency probing, engine setup, 1-click scenario presets (`Smart Recommended`, `Fast Response`, `Long Context` up to 32K–256K, `VRAM Saver`) tailored to the selected engine's real parameters, and security setup — while keeping expert knobs cleanly collapsed with plain-language explanations and a live segmented VRAM bar.
-- **Transactional Tuning Firewall & Auto-Tuner**: Every tuning mutation is validated against `schema/tuning_patch.schema.json` (blocking administrative keys & shell metacharacters), snapshots Last Known Good (`LKG`), hot-swaps under a writer-priority RW-lock, runs a smoke probe, and **automatically rolls back to LKG** on crash, OOM, or failed health check.
-- **Smart 3-Source Model Hub**: Search & inspect GGUF/Safetensors repositories across Hugging Face, HF-Mirror, and ModelScope with shard grouping, `mmproj` vision attachment, Range-resumable downloads, `1.15x` disk pre-flight checks, GGUF magic/SHA-256 verification, zero-copy local weight scanning, and clean disk deletion.
-- **Native MCP Server (9 Atomic Tools)**: Run via `adrianserve mcp` (JSON-RPC 2.0 `stdio`) or HTTP `/mcp` so coding agents (Claude Code, OpenCode, Cursor, Codex) can inspect hardware, propose/benchmark tuning patches, trigger LKG rollbacks, and submit `DownloadTicket` requests gated by `agent_policy`.
-- **Lifecycle Guardrails**: Idle Auto-Unload watchdog (auto-wakes on incoming `/v1/*` requests), instant **Game Mode Lock** (frees all VRAM and returns `503` on `/v1/*`), and opt-in **Memory Boost** with a strict critical-process safelist.
-- **Hardened OpenAI-Compatible Proxy**: Serves `/v1/models`, `/v1/chat/completions`, and `/v1/responses` with TTFT & `tok/s` SQLite WAL telemetry, client attribution, loopback `local_bypass` vs forced non-loopback `password` auth (`HttpOnly; SameSite=Strict`), IPv6 `/64` brute-force `429` lockout, CSRF checks, and strict CSP.
+AdrianServe 采用基于 React 19 与 WebGL2 光学折射构建的 **Apple 级浅色液态玻璃工作台**——无需记任何命令行参数，从首次引导、模型检索、引擎切换、显存估算到游戏模式释放显存，全部可视化完成。
+
+<p align="center">
+  <img src="docs/assets/ui-overview.png" alt="AdrianServe 总览控制台" width="100%" />
+  <br />
+  <sub><b>总览控制台</b>：实时 GPU 遥测、分段显存燃油表、热切换引擎与模型（支持 Ollama / 自定义端点）、一键游戏模式锁</sub>
+</p>
+
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/assets/ui-onboarding.png" alt="5 步新手开箱向导" width="100%" />
+      <br />
+      <sub><b>5 步开箱引导</b>：硬件探测、国内外源测速与按引擎自动匹配的性能起步方案</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/assets/ui-tuning.png" alt="引擎感知调优实验室 - Strata CUDA MoE" width="100%" />
+      <br />
+      <sub><b>引擎感知调优 · Strata CUDA MoE</b>：专属 16K–32K–128K+ 预设与 MoE 实时显存估算</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/assets/ui-models.png" alt="7 大推理引擎矩阵与模型仓库" width="100%" />
+      <br />
+      <sub><b>引擎矩阵与模型中心</b>：内置 7 大主流推理引擎、自定义端点及 HF / HF-Mirror / 魔搭三源搜索</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/assets/ui-tuning-llamacpp.png" alt="调优实验室专家视图 - llama.cpp" width="100%" />
+      <br />
+      <sub><b>零门槛 + 专家微调 · llama.cpp</b>：高阶参数默认收起，展开后每项均附单行白话解释</sub>
+    </td>
+  </tr>
+</table>
 
 ---
 
-## Architecture
+## 为什么选择 AdrianServe
+
+| 核心能力 | 实际解决的痛点 |
+| :--- | :--- |
+| **硬件感知 `ProfileSolver`** | 自动探测 NVIDIA (`CUDA`)、AMD (`ROCm` / `Vulkan`)、Intel (`SYCL` / `Vulkan`) 与 CPU SIMD；精确扣除系统桌面显存开销（Windows DWM `768 MiB` / Linux 桌面 `512 MiB` / 无头服务器 `256 MiB`），给出清晰 `绿 / 黄 / 红` 适配档位与 MoE 混合卸载规则。 |
+| **引擎感知调优 & 自动回滚** | 拒绝“一套假参数套所有引擎”：`llama.cpp`、`Strata`、`vLLM / SGLang`、`Ollama` 各自仅展示真实生效的参数与预设（最高 `256K` 上下文）；所有修改经过 `TuningFirewall` 白名单防火墙校验、保留 `LKG` 快照，并在冒烟异常或 OOM 时**自动回滚**。 |
+| **三源智能模型中心** | 内置 **Hugging Face / HF-Mirror / ModelScope（魔搭）** 关键词搜索与仓库探测；支持 GGUF 分片自动合并、`mmproj` 视觉权重关联、HTTP Range 断点续传、`1.15x` 磁盘空间预检、GGUF 魔数与 SHA-256 校验，以及本地权重扫描与一键磁盘清理。 |
+| **统一多引擎生态** | 开箱即管 `llama.cpp`、`ik_llama.cpp`、`Strata (CUDA MoE)`、`Ollama`（自动复用本地 `11434` 或支持模型标签直接激活）、`vLLM`、`SGLang`，并支持自由添加外部 **OpenAI 兼容端点**（如 LM Studio / 云端兼容接口）或本地可执行程序。 |
+| **显存生命周期与游戏模式锁** | 支持闲置超时自动卸载释放显存（收到新 `/v1/*` 请求时无缝热唤醒）；一键滑动开启 **游戏模式显存锁（Game Mode Lock）** 立即清空全部 GPU 显存占用（推理端点安全返回 `503`），打游戏、剪视频不抢卡。 |
+| **原生 MCP + 加固代理** | 内置 `9` 个原子级 **MCP 工具**（`stdio` 与 HTTP `/mcp`），让 Claude Code、OpenCode、Cursor、Codex 安全调参与申请下载；`/v1/*` 代理支持环回免密、外网强制密码鉴权、防爆破 `429` 锁定及 SQLite WAL 全链路用量遥测。 |
+
+---
+
+## 系统架构
+
+<p align="center">
+  <img src="docs/assets/architecture-visual.png" alt="AdrianServe 系统架构图" width="100%" />
+</p>
+
+<details>
+<summary>展开可复制 Mermaid 架构图</summary>
 
 ```mermaid
 flowchart LR
-    Clients["OpenAI Clients / IDEs<br/>(OpenCode, Cursor, Cherry Studio)"] -->|/v1/*| Proxy
-    Agents["AI Coding Agents<br/>(MCP stdio / HTTP)"] -->|/mcp| MCP["MCP Server<br/>(9 Atomic Tools)"]
-    Browser["Liquid Glass Web Console<br/>(React 19 + WebGL2)"] -->|/api/v1/* + SSE| Proxy
+    Clients["OpenAI 客户端 / IDE<br/>(OpenCode, Cursor, Cherry Studio)"] -->|/v1/*| Proxy
+    Agents["AI 编程助手<br/>(MCP stdio / HTTP)"] -->|/mcp| MCP["MCP 服务端<br/>(9 个原子工具)"]
+    Browser["液态玻璃工作台<br/>(React 19 + WebGL2)"] -->|/api/v1/* + SSE| Proxy
 
-    subgraph AdrianServe["AdrianServe Control Plane (:8088)"]
-        Proxy["Hardened aiohttp Proxy<br/>Auth / CSRF / CSP / Rate Limit"]
-        Lifecycle["EngineLifecycleManager<br/>Writer-Priority RW-Lock<br/>Idle Unload & Game Mode"]
-        Tuning["TuningFirewall + AutoTuner<br/>Engine-Aware Presets & LKG Rollback"]
+    subgraph AdrianServe["AdrianServe 控制平面 (:8088)"]
+        Proxy["加固 aiohttp 代理<br/>鉴权 / CSRF / CSP / 防爆破"]
+        Lifecycle["EngineLifecycleManager<br/>写优先读写锁<br/>闲置卸载与游戏模式锁"]
+        Tuning["TuningFirewall + AutoTuner<br/>引擎感知方案与 LKG 自动回滚"]
         Solver["HardwareProber + ProfileSolver"]
         Hub["RepoInspector + Downloader<br/>(HF / HF-Mirror / ModelScope)"]
-        Store[("SQLite WAL<br/>Usage / Audit / Benchmarks")]
+        Store[("SQLite WAL<br/>用量 / 审计 / 压测")]
     end
 
     Proxy --> Lifecycle
     MCP --> Tuning
     MCP --> Hub
     Tuning --> Lifecycle
-    Lifecycle -->|subprocess :8080 / daemon| Engine["llama.cpp / ik_llama.cpp / Strata / Ollama / vLLM / SGLang / BYO"]
+    Lifecycle -->|子进程 :8080 / 守护进程| Engine["llama.cpp / ik_llama.cpp / Strata / Ollama / vLLM / SGLang / BYO"]
     Proxy --> Store
 ```
 
----
-
-## Engine & Platform Matrix
-
-| Engine | Formats | Windows | Linux | Backends | Tunable Scope & Notes |
-| :--- | :--- | :--- | :--- | :--- | :--- |
-| **llama.cpp** | GGUF | Yes | Yes | CUDA, ROCm, Vulkan, SYCL, CPU | Default universal backend; full GGUF tuning |
-| **ik_llama.cpp** | GGUF | Yes | Yes | CUDA, CPU | Optimized MoE / IQ quants; full GGUF tuning |
-| **Strata (CUDA MoE)** | GGUF / Strata | Optional | Optional | CUDA | Context length (`4K–256K`), GPU layers, CPU threads |
-| **Ollama** | GGUF / Ollama tags | Yes | Yes | CUDA, ROCm, CPU | Managed daemon or auto-detected `localhost:11434` |
-| **vLLM** | Safetensors | No (WSL2/Docker) | Yes (`uv` venv) | CUDA, ROCm | Context length, `gpu_memory_utilization`, tensor parallel |
-| **SGLang** | Safetensors | No (WSL2/Docker) | Yes (`uv` venv) | CUDA, ROCm | Context length, static VRAM fraction, tensor parallel |
-| **BYO / Custom Engines** | OpenAI HTTP / Binary | Yes | Yes | External / Custom | Connect LM Studio, remote OpenAI APIs, or local binaries |
+</details>
 
 ---
 
-## Quickstart: Deploy & Chat Locally in Minutes
+## 30 秒极速部署与 3 分钟上手
 
-The production Liquid Glass SPA (`adrianserve/web_dist/`) is already bundled in the repository, so **end users only need Python 3.11+ (no Node.js or C++ compiler required)**.
+> [!TIP]
+> 仓库已内嵌编译完毕的前端控制台资源（`adrianserve/web_dist/`），**普通用户仅需 Python 3.11+，无需安装 Node.js、Rust 或 C++ 编译工具** 即可一步启动。
 
-### 1. One-Line Install
+### 方式一：一键安装脚本（推荐）
 
-**Windows (PowerShell):**
+**Windows（PowerShell）：**
 ```powershell
 irm https://raw.githubusercontent.com/shiroidaoqi/AdrianServe/main/scripts/install.ps1 | iex
 adrianserve probe
 adrianserve up --open
 ```
 
-**Linux / macOS:**
+**Linux / macOS：**
 ```bash
 curl -fsSL https://raw.githubusercontent.com/shiroidaoqi/AdrianServe/main/scripts/install.sh | bash
 adrianserve probe
 adrianserve up --open
 ```
 
-### 2. Direct `pip` Install from GitHub (No Git Required)
+### 方式二：`pip` 直接从 GitHub 安装（无需安装 Git）
 ```bash
 pip install https://github.com/shiroidaoqi/AdrianServe/archive/refs/heads/main.zip
 adrianserve up --open
 ```
 
-### 3. Clone & Run from Source (Development)
+### 方式三：克隆源码运行（开发者模式）
 ```bash
 git clone https://github.com/shiroidaoqi/AdrianServe.git
 cd AdrianServe
@@ -95,23 +165,37 @@ pip install -e ".[dev]"
 adrianserve up --host 127.0.0.1 --port 8088 --open
 ```
 
-### 4. Docker Compose
+### 方式四：Docker Compose 容器部署
 ```bash
 git clone https://github.com/shiroidaoqi/AdrianServe.git
 cd AdrianServe
 docker compose up -d --build
 ```
 
-### First-Time Model Setup (in the Web Console)
-1. Open **http://127.0.0.1:8088** (automatically opened with `--open`) and walk through the **5-step Onboarding Wizard** (Hardware Scan → Mirror Latency Probe → Engine & Model → Performance Mode → Security).
-2. In **Models & Engines**, click **Install** on `llama.cpp` (or connect Ollama / a custom endpoint), then download a GGUF model from **Catalog** / **Remote Search** or **Scan Local** existing `.gguf` folders.
-3. Click **Activate** (or use Overview's Hot Switch) — your local OpenAI-compatible API is immediately live at **`http://127.0.0.1:8088/v1`**!
+### 3 步开启你的第一个本地模型
+1. 浏览器访问 **http://127.0.0.1:8088**（使用 `--open` 参数会自动拉起），完成 **5 步首次启动引导**（支持测试 Hugging Face 与魔搭延迟，按当前硬件和引擎推荐起步性能方案）。
+2. 打开 **「模型与引擎」**：点击安装 `llama.cpp`（或接入已有的 `Ollama` / 自定义 API 端点），在 **精选推荐 / 远端搜索** 下载权重，或直接点击 **「扫描本地权重」** 导入电脑上现有的 `.gguf` 文件。
+3. 点击 **「激活」** 或在 **总览页热切换** 启动——你的本地 OpenAI 兼容接口立刻在 **`http://127.0.0.1:8088/v1`** 就绪，可直接接入任意客户端或 IDE！
 
 ---
 
-## MCP Setup for AI Agents
+## 推理引擎与调优能力矩阵
 
-Add AdrianServe to your MCP client configuration (Claude Code, OpenCode, Cursor, Codex, etc.):
+| 引擎 | 支持格式 | Windows | Linux | 计算后端 | 调优实验室支持范围 |
+| :--- | :--- | :---: | :---: | :--- | :--- |
+| **llama.cpp** | GGUF | ✅ | ✅ | CUDA, ROCm, Vulkan, SYCL, CPU | 全平台默认主力；支持完整 GGUF 调优与 KV 量化 |
+| **ik_llama.cpp** | GGUF | ✅ | ✅ | CUDA, CPU | 针对 MoE 与 IQ 量化深度优化；支持完整 GGUF 调优 |
+| **Strata (CUDA MoE)** | GGUF / Strata | 可选 | 可选 | CUDA | 上下文长度（`4K–256K`）、GPU 卸载层数、CPU 线程数 |
+| **Ollama** | GGUF / 标签 | ✅ | ✅ | CUDA, ROCm, CPU | 自动复用本地 `11434` 或托管启动；支持标签热激活 |
+| **vLLM** | Safetensors | WSL2 / Docker | ✅（`uv` 隔离） | CUDA, ROCm | 上下文长度、`gpu_memory_utilization`、张量并行 |
+| **SGLang** | Safetensors | WSL2 / Docker | ✅（`uv` 隔离） | CUDA, ROCm | 上下文长度、静态显存占比、张量并行 |
+| **BYO / 自定义引擎** | OpenAI HTTP / 本地程序 | ✅ | ✅ | 外部接口 / 自定义 | 挂载 LM Studio、云端 API 或任意自定义推理二进制 |
+
+---
+
+## AI 编程助手 MCP 接入
+
+将 AdrianServe 写入 Claude Code、OpenCode、Cursor 或 Codex 的 MCP 客户端配置，即可让 Agent 在严格防火墙与审批门禁下读取硬件、预演调优与检索模型：
 
 ```json
 {
@@ -124,11 +208,14 @@ Add AdrianServe to your MCP client configuration (Claude Code, OpenCode, Cursor,
 }
 ```
 
-Or connect via HTTP JSON-RPC at `http://127.0.0.1:8088/mcp`. See [AGENTS.md](AGENTS.md) for the 9 atomic tools and agent safety invariants.
+代理运行期间也可通过 HTTP JSON-RPC 直接连入 `http://127.0.0.1:8088/mcp`。全部 9 个原子工具与安全守则见 [AGENTS.md](AGENTS.md)。
 
 ---
 
-## CLI Reference
+## CLI 命令行速查
+
+<details>
+<summary>展开查看完整 CLI 命令列表</summary>
 
 ```text
 adrianserve --version
@@ -143,9 +230,11 @@ adrianserve recipe {list|export} [--title "..."]
 adrianserve tray [--url http://127.0.0.1:8088]
 ```
 
+</details>
+
 ---
 
-## Security Policy & Contributing
+## 安全与开源协议
 
-- See [SECURITY.md](SECURITY.md) for bind/authentication guarantees and vulnerability reporting.
-- See [CONTRIBUTING.md](CONTRIBUTING.md) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for development setup and license attributions (Apache-2.0).
+- 网络绑定加固、防爆破锁定与漏洞反馈方式请参见 [SECURITY.md](SECURITY.md)。
+- 本地研发构建规范、测试指南与第三方开源致谢请参见 [CONTRIBUTING.md](CONTRIBUTING.md) 与 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)（**Apache-2.0** 开源协议）。
