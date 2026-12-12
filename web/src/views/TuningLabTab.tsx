@@ -44,7 +44,7 @@ import { GlassInput } from '@/components/liquid-glass/glass-input'
 import { GlassTabs } from '@/components/liquid-glass/glass-tabs'
 import { toast } from '@/components/liquid-glass/glass-toast'
 import { fmtTemplate, useI18n } from '@/i18n'
-import { buildScenarioPresets, type ScenarioKey } from '@/utils/tuningPresets'
+import { buildScenarioPresets, formatCtxShort, type ScenarioKey } from '@/utils/tuningPresets'
 
 type AccelMode = 'full' | 'hybrid' | 'cpu'
 
@@ -55,6 +55,7 @@ const CONTEXT_STEPS = [
   { value: 32768, short: '32K' },
   { value: 65536, short: '64K' },
   { value: 131072, short: '128K' },
+  { value: 262144, short: '256K' },
 ]
 
 function filterPatchForProfile(
@@ -75,7 +76,12 @@ function filterPatchForProfile(
       tensor_parallel_size: draft.tensor_parallel_size ?? 1,
     }
   }
-  return draft
+  // Omit canonical backend keys when UI alias keys are authoritative so _translate_ui_patch uses latest UI values
+  const out: TuningParams = { ...draft }
+  delete out.gpu_layers
+  delete out.kv_cache_k
+  delete out.kv_cache_v
+  return out
 }
 
 function approxWordsLabel(tokens: number, lang: 'en' | 'zh'): string {
@@ -177,7 +183,15 @@ export function TuningLabTab() {
     setTargetEngine(nextEngine)
     setSelectedPreset(null)
     const tun = await api.getTuning(nextEngine).catch(() => null)
-    if (tun) setTuningData(tun)
+    if (tun) {
+      setTuningData(tun)
+      const capMax = tun.recommended_max_ctx ?? tun.engine_max_ctx
+      if (typeof capMax === 'number' && capMax >= 4096) {
+        setDraft((prev) =>
+          (prev.ctx_size ?? 8192) > capMax ? { ...prev, ctx_size: capMax } : prev,
+        )
+      }
+    }
   }
 
   // Debounced live solver estimate
@@ -202,15 +216,34 @@ export function TuningLabTab() {
   }
 
   const hwVram = tuningData?.hardware_vram_mib ?? 0
+  const hwRam = tuningData?.hardware_ram_mib ?? 0
   const hwCores = Math.max(2, tuningData?.hardware_cpu_cores ?? 8)
   const engineRunning = Boolean(tuningData?.engine_running)
+  const fit = propose?.preview_fit ?? tuningData?.preview_fit
+  const effectiveMaxCtx =
+    fit?.recommended_max_ctx ?? tuningData?.recommended_max_ctx ?? 32768
+  const engineMaxCtx =
+    fit?.engine_max_ctx ?? tuningData?.engine_max_ctx ?? effectiveMaxCtx
+  const memoryBasis = fit?.memory_basis ?? tuningData?.memory_basis ?? 'vram'
+
+  // Auto-clamp context length when hardware+engine ceiling tightens (e.g., switching to Full GPU or dense engine)
+  useEffect(() => {
+    if (!hasEngineTuning) return
+    const cap = fit?.recommended_max_ctx
+    if (typeof cap === 'number' && cap >= 4096 && (draft.ctx_size ?? 8192) > cap) {
+      setDraft((prev) => ((prev.ctx_size ?? 8192) > cap ? { ...prev, ctx_size: cap } : prev))
+    }
+  }, [fit?.recommended_max_ctx, hasEngineTuning, draft.ctx_size])
 
   const scenarioPresets = useMemo(
     () =>
       buildScenarioPresets({
         hwVramMib: hwVram,
+        hwRamMib: hwRam,
         hwCpuCores: hwCores,
         solverBaseline: tuningData?.solver_baseline,
+        safeMaxCtx: effectiveMaxCtx,
+        engineMaxCtx,
         profileKind,
         labels: {
           smartTitle: t.tuning.presetSmartTitle,
@@ -223,7 +256,16 @@ export function TuningLabTab() {
           ecoDesc: t.tuning.presetEcoDesc,
         },
       }),
-    [hwCores, hwVram, profileKind, t.tuning, tuningData?.solver_baseline],
+    [
+      effectiveMaxCtx,
+      engineMaxCtx,
+      hwCores,
+      hwRam,
+      hwVram,
+      profileKind,
+      t.tuning,
+      tuningData?.solver_baseline,
+    ],
   )
 
   const applyPreset = (key: ScenarioKey) => {
@@ -348,7 +390,6 @@ export function TuningLabTab() {
     }
   }
 
-  const fit = propose?.preview_fit ?? tuningData?.preview_fit
   const totalVramMib = Math.max(1, fit?.total_vram_mib ?? hwVram ?? 0)
   const hasVramBar = (fit?.total_vram_mib ?? hwVram ?? 0) > 0
   const weightsMib = Math.max(0, fit?.weights_mib ?? 0)
@@ -642,7 +683,12 @@ export function TuningLabTab() {
             })}
           </div>
 
-          <p className="mt-3 text-[11px] text-slate-500">{t.tuning.presetNotLimitHint}</p>
+          <p className="mt-3 text-[11px] text-slate-500">
+            {fmtTemplate(t.tuning.presetLimitDynamic, {
+              engine: activeEngineInfo?.display_name ?? tuningData?.target_engine_name ?? targetEngine,
+              max: formatCtxShort(Math.max(effectiveMaxCtx, engineMaxCtx)),
+            })}
+          </p>
         </GlassCard>
       )}
 
@@ -682,10 +728,15 @@ export function TuningLabTab() {
               <div className="mt-3 flex flex-wrap items-center gap-2">
                 {CONTEXT_STEPS.map((opt) => {
                   const active = currentCtx === opt.value
+                  const disabled = opt.value > effectiveMaxCtx
+                  if (disabled && !active) {
+                    return null
+                  }
                   return (
                     <button
                       key={opt.value}
                       type="button"
+                      disabled={disabled}
                       onClick={() => patchField('ctx_size', opt.value)}
                       className={`cursor-pointer rounded-full border px-3.5 py-1.5 text-xs font-semibold transition ${
                         active
@@ -707,7 +758,7 @@ export function TuningLabTab() {
                       if (Number.isFinite(n) && n >= 512) {
                         patchField(
                           'ctx_size',
-                          Math.min(engineCap?.max_ctx_size ?? 262144, Math.round(n)),
+                          Math.min(effectiveMaxCtx, Math.round(n)),
                         )
                       }
                     }}
@@ -718,10 +769,37 @@ export function TuningLabTab() {
                 </div>
               </div>
 
-              <div className="mt-2.5 text-[11px] text-slate-500">
-                {fmtTemplate(t.tuning.memoryApproxHint, {
-                  words: approxWordsLabel(currentCtx, lang),
-                })}
+              <div className="mt-2.5 space-y-1 text-[11px] text-slate-500">
+                <div>
+                  {fmtTemplate(t.tuning.memoryApproxHint, {
+                    words: approxWordsLabel(currentCtx, lang),
+                  })}
+                  {' · '}
+                  <span className="font-medium text-slate-600">
+                    {memoryBasis === 'vram_ram_hybrid'
+                      ? fmtTemplate(t.tuning.ctxLimitHybrid, {
+                          max: formatCtxShort(effectiveMaxCtx),
+                          vram: (hwVram / 1024).toFixed(1),
+                          ram: Math.round(hwRam / 1024),
+                        })
+                      : memoryBasis === 'ram'
+                        ? fmtTemplate(t.tuning.ctxLimitRam, {
+                            max: formatCtxShort(effectiveMaxCtx),
+                            ram: Math.round(hwRam / 1024),
+                          })
+                        : fmtTemplate(t.tuning.ctxLimitVram, {
+                            max: formatCtxShort(effectiveMaxCtx),
+                            vram: (hwVram / 1024).toFixed(1),
+                          })}
+                  </span>
+                </div>
+                {engineMaxCtx > effectiveMaxCtx && (
+                  <div className="text-[#0A84FF]">
+                    {fmtTemplate(t.tuning.ctxExpandTip, {
+                      max: formatCtxShort(engineMaxCtx),
+                    })}
+                  </div>
+                )}
               </div>
             </div>
 
@@ -1168,6 +1246,17 @@ export function TuningLabTab() {
                     </div>
                   </div>
                 </div>
+
+                {typeof fit?.estimated_ram_mib === 'number' &&
+                  (memoryBasis !== 'vram' || fit.estimated_ram_mib > 2048) && (
+                    <div className="flex items-center justify-between rounded-2xl border border-white/75 bg-white/55 px-3.5 py-2.5 text-xs">
+                      <span className="text-slate-600">{t.tuning.ramUsageLabel}</span>
+                      <span className="font-mono font-semibold text-slate-900 tabular-nums">
+                        {(fit.estimated_ram_mib / 1024).toFixed(1)} GB
+                        {hwRam > 0 ? ` / ${Math.round(hwRam / 1024)} GB` : ''}
+                      </span>
+                    </div>
+                  )}
 
                 {propose?.diff && Object.keys(propose.diff).length > 0 && (
                   <div className="rounded-2xl border border-white/75 bg-white/55 p-3.5 text-xs">

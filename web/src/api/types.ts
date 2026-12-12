@@ -274,10 +274,15 @@ export type PreviewFit = {
   fit_tier?: FitTier
   estimated_vram_mib?: number
   total_vram_mib?: number
+  estimated_ram_mib?: number
+  total_ram_mib?: number
   weights_mib?: number
   kv_cache_mib?: number
   overhead_mib?: number
   headroom_mib?: number
+  recommended_max_ctx?: number
+  engine_max_ctx?: number
+  memory_basis?: 'vram' | 'vram_ram_hybrid' | 'ram' | string
   notes?: string[]
 }
 
@@ -313,7 +318,11 @@ export type TuningResponse = {
   engine_running?: boolean
   estimated_for_model?: string
   hardware_vram_mib?: number
+  hardware_ram_mib?: number
   hardware_cpu_cores?: number
+  recommended_max_ctx?: number
+  engine_max_ctx?: number
+  memory_basis?: 'vram' | 'vram_ram_hybrid' | 'ram' | string
 }
 
 export type ProposeTuningResponse = {

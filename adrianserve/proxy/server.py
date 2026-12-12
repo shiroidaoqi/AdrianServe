@@ -1936,7 +1936,10 @@ def create_app(
         except KeyError:
             adapter = rt.registry.get("llama.cpp")
         spec, quant = rt.tuning_service._resolve_spec_and_quant(engine_id=adapter.engine_id)
-        baseline_fit = rt.solver.evaluate(hw, spec, quant)
+        baseline_fit = rt.solver.evaluate(hw, spec, quant, engine_id=adapter.engine_id)
+        ctx_limits = rt.solver.estimate_context_limits(
+            hw, spec, quant, tuning=cfg.tuning, engine_id=adapter.engine_id
+        )
         lkg_history_raw = rt.config_manager.list_lkg_history(limit=15)
         lkg_history = [
             {
@@ -1977,7 +1980,11 @@ def create_app(
                 "engine_running": rt.lifecycle.is_running,
                 "estimated_for_model": spec.name,
                 "hardware_vram_mib": hw.vram_total_mib,
+                "hardware_ram_mib": hw.ram_total_mib,
                 "hardware_cpu_cores": hw.cpu_cores_physical,
+                "recommended_max_ctx": ctx_limits["recommended_max_ctx"],
+                "engine_max_ctx": ctx_limits["engine_max_ctx"],
+                "memory_basis": ctx_limits["memory_basis"],
             }
         )
 

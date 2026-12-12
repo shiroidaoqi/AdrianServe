@@ -750,6 +750,37 @@ async def test_engine_aware_tuning_and_strata_moe_preview(tmp_path: Path) -> Non
         assert propose_body["valid"] is True
         assert propose_body["preview_fit"]["weights_mib"] < 5000
 
+        # Strata with 8GB VRAM + 64GB RAM supports CPU+GPU+RAM hybrid up to 256K without red OOM
+        assert strata_tuning["hardware_ram_mib"] == 65536
+        assert strata_tuning["recommended_max_ctx"] == 262144
+        assert strata_tuning["memory_basis"] == "vram_ram_hybrid"
+        strata_256k = await (
+            await client.post(
+                "/api/v1/tuning/propose",
+                json={
+                    "patch": {"ctx_size": 262144, "n_gpu_layers": 99, "threads": 8},
+                    "engine_id": "strata",
+                },
+            )
+        ).json()
+        assert strata_256k["valid"] is True
+        assert strata_256k["preview_fit"]["fit_tier"] != "red"
+
+        # llama.cpp Full GPU on 8GB VRAM limits context strictly by VRAM (32K), while hybrid unlocks more
+        llama_tuning = await (await client.get("/api/v1/tuning?engine_id=llama.cpp")).json()
+        assert llama_tuning["memory_basis"] == "vram"
+        assert llama_tuning["recommended_max_ctx"] == 32768
+        assert llama_tuning["engine_max_ctx"] >= 65536
+
+        llama_hybrid = await (
+            await client.post(
+                "/api/v1/tuning/propose",
+                json={"patch": {"n_gpu_layers": 24, "kv_cache_type": "q4_0"}, "engine_id": "llama.cpp"},
+            )
+        ).json()
+        assert llama_hybrid["preview_fit"]["memory_basis"] == "vram_ram_hybrid"
+        assert llama_hybrid["preview_fit"]["recommended_max_ctx"] >= 65536
+
 
 async def test_ollama_tag_activation_without_local_gguf(tmp_path: Path) -> None:
     app = create_app(

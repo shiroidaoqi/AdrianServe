@@ -329,6 +329,13 @@ def test_solver_respects_explicit_gpu_layers_and_cpu_override() -> None:
     assert part_fit.recommended_tuning.gpu_layers == 16
     assert part_fit.fit_tier == "yellow"
 
+    # Strata context ceiling scales with combined VRAM+RAM (capped when RAM is low)
+    low_ram_win8 = win8.model_copy(update={"ram_total_mib": 16384, "ram_available_mib": 12000})
+    low_ram_limits = solver.estimate_context_limits(
+        low_ram_win8, catalog["qwen3-30b-a3b"], "Q4_K_M", tuning=TuningParams(), engine_id="strata"
+    )
+    assert low_ram_limits["recommended_max_ctx"] < 262144
+
 
 async def test_downloader_416_quant_detection_and_progress_throttle(
     tmp_path: Path, aiohttp_server

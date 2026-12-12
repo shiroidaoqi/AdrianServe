@@ -30,7 +30,7 @@ import { GlassInput } from '@/components/liquid-glass/glass-input'
 import { GlassTabs } from '@/components/liquid-glass/glass-tabs'
 import { toast } from '@/components/liquid-glass/glass-toast'
 import { fmtTemplate, useI18n } from '@/i18n'
-import { buildScenarioPresets, type ScenarioKey } from '@/utils/tuningPresets'
+import { buildScenarioPresets, formatCtxShort, type ScenarioKey } from '@/utils/tuningPresets'
 
 type StepKey = 1 | 2 | 3 | 4 | 5
 
@@ -328,13 +328,20 @@ export function OnboardingWizard({
   const activeEngineInfo = engines.find((e) => e.id === selectedEngine)
   const engineCap = tuningData?.engine_capabilities ?? activeEngineInfo?.tuning_capabilities
   const profileKind = engineCap?.profile_kind ?? 'llamacpp'
+  const effectiveMaxCtx =
+    previewFit?.recommended_max_ctx ?? tuningData?.recommended_max_ctx ?? 32768
+  const engineMaxCtx =
+    previewFit?.engine_max_ctx ?? tuningData?.engine_max_ctx ?? effectiveMaxCtx
 
   const scenarioPresets = useMemo(
     () =>
       buildScenarioPresets({
         hwVramMib: tuningData?.hardware_vram_mib ?? vramTotal,
+        hwRamMib: tuningData?.hardware_ram_mib ?? ramTotal,
         hwCpuCores: tuningData?.hardware_cpu_cores ?? hw?.cpu_cores ?? 8,
         solverBaseline: tuningData?.solver_baseline,
+        safeMaxCtx: effectiveMaxCtx,
+        engineMaxCtx,
         profileKind,
         labels: {
           smartTitle: t.tuning.presetSmartTitle,
@@ -348,10 +355,14 @@ export function OnboardingWizard({
         },
       }),
     [
+      effectiveMaxCtx,
+      engineMaxCtx,
       hw?.cpu_cores,
       profileKind,
+      ramTotal,
       t.tuning,
       tuningData?.hardware_cpu_cores,
+      tuningData?.hardware_ram_mib,
       tuningData?.hardware_vram_mib,
       tuningData?.solver_baseline,
       vramTotal,
@@ -1024,7 +1035,12 @@ export function OnboardingWizard({
                   })}
                 </div>
 
-                <p className="text-[11px] text-slate-500">{t.onboarding.presetNotLimitNote}</p>
+                <p className="text-[11px] text-slate-500">
+                  {fmtTemplate(t.onboarding.presetLimitDynamic, {
+                    engine: activeEngineInfo?.display_name ?? selectedEngine,
+                    max: formatCtxShort(Math.max(effectiveMaxCtx, engineMaxCtx)),
+                  })}
+                </p>
 
                 {/* Live VRAM Preview */}
                 {engineCap?.supports_live_vram_estimate !== false && (

@@ -111,13 +111,22 @@ class TuningService:
         """Compute solver memory breakdown and fit tier for ``tuning``."""
         hw = self._hw_provider()
         spec, quant = self._resolve_spec_and_quant(engine_id=engine_id)
-        fit = self.solver.evaluate(hw, spec, quant, tuning_override=tuning)
+        fit = self.solver.evaluate(
+            hw, spec, quant, tuning_override=tuning, engine_id=engine_id
+        )
+        ctx_limits = self.solver.estimate_context_limits(
+            hw, spec, quant, tuning=tuning, engine_id=engine_id
+        )
         q_spec = self.solver._find_quant(spec, quant)
         total_weight_mib = max(256, int(q_spec.size_bytes / (1024 * 1024)))
         if tuning.gpu_layers == 0 or hw.vram_total_mib <= 0:
             weights_mib = 0
-        elif spec.is_moe and fit.fit_tier == "yellow" and (
-            tuning.moe_offload_rules or fit.recommended_tuning.moe_offload_rules
+        elif spec.is_moe and (
+            (engine_id or "").lower() == "strata"
+            or (
+                fit.fit_tier == "yellow"
+                and (tuning.moe_offload_rules or fit.recommended_tuning.moe_offload_rules)
+            )
         ):
             weights_mib = max(1200, int(total_weight_mib * 0.22))
         else:
@@ -130,10 +139,15 @@ class TuningService:
             "fit_tier": fit.fit_tier,
             "estimated_vram_mib": fit.estimated_vram_mib,
             "total_vram_mib": hw.vram_total_mib,
+            "estimated_ram_mib": fit.estimated_ram_mib,
+            "total_ram_mib": hw.ram_total_mib,
             "weights_mib": weights_mib,
             "kv_cache_mib": kv_mib,
             "overhead_mib": overhead_mib,
             "headroom_mib": headroom_mib,
+            "recommended_max_ctx": ctx_limits["recommended_max_ctx"],
+            "engine_max_ctx": ctx_limits["engine_max_ctx"],
+            "memory_basis": ctx_limits["memory_basis"],
             "notes": [fit.reason, *fit.warnings] if fit.reason else list(fit.warnings),
         }
 
