@@ -40,6 +40,7 @@ class StorageConfig(BaseModel):
     engines_dir: str = ""
     discovered_engine_paths: dict[str, str] = Field(default_factory=dict)
     engine_scan_dirs: list[str] = Field(default_factory=list)
+    model_scan_dirs: list[str] = Field(default_factory=list)
 
 
 class MirrorConfig(BaseModel):

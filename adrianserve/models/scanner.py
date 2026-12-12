@@ -22,6 +22,22 @@ _QUANT_RE = re.compile(
     r"(IQ[1-4]_[A-Z0-9]+|Q[2-8]_[A-Z0-9_]+|F16|BF16|FP8|FP16)",
     re.IGNORECASE,
 )
+_SKIP_SCAN_DIRS = frozenset(
+    {
+        ".git",
+        ".hg",
+        ".svn",
+        "node_modules",
+        "__pycache__",
+        ".venv",
+        "venv",
+        "site-packages",
+        "$recycle.bin",
+        "system volume information",
+        "windows",
+        "system32",
+    }
+)
 
 # GGUF value type tags
 _GGUF_TYPE_SIZES = {
@@ -178,11 +194,133 @@ def _atomic_write_json(path: Path, payload: Any) -> None:
 def default_cache_directories() -> list[Path]:
     """Return optional standard local model cache directories if they exist."""
     home = Path.home()
-    candidates = [
-        home / ".cache" / "huggingface" / "hub",
-        home / ".cache" / "lm-studio" / "models",
-    ]
-    return [p for p in candidates if p.exists() and p.is_dir()]
+    candidates: list[Path] = []
+
+    for env_key in ("HF_HOME", "HUGGINGFACE_HUB_CACHE", "MODELSCOPE_CACHE", "LMSTUDIO_MODELS_DIR"):
+        raw = os.environ.get(env_key, "").strip()
+        if raw:
+            p = Path(raw).expanduser()
+            candidates.append(p)
+            if env_key == "HF_HOME":
+                candidates.append(p / "hub")
+
+    candidates.extend(
+        [
+            home / ".cache" / "huggingface" / "hub",
+            home / ".cache" / "modelscope" / "hub",
+            home / ".lmstudio" / "models",
+            home / ".cache" / "lm-studio" / "models",
+            home / ".strata" / "models",
+            home / "jan" / "models",
+            home / ".cache" / "llama.cpp",
+            home / ".adrianserve" / "models",
+            home / "models",
+            home / "Models",
+        ]
+    )
+
+    if os.name == "nt":
+        local_app = Path(os.environ.get("LOCALAPPDATA") or (home / "AppData" / "Local"))
+        roaming_app = Path(os.environ.get("APPDATA") or (home / "AppData" / "Roaming"))
+        candidates.extend(
+            [
+                local_app / "Strata" / "models",
+                local_app / "AdrianServe" / "models",
+                roaming_app / "Jan" / "data" / "models",
+                local_app / "nomic.ai" / "GPT4All",
+            ]
+        )
+    else:
+        candidates.extend(
+            [
+                home / ".local" / "share" / "strata" / "models",
+                home / ".local" / "share" / "adrianserve" / "models",
+                home / ".local" / "share" / "jan" / "data" / "models",
+            ]
+        )
+
+    out: list[Path] = []
+    seen: set[Path] = set()
+    for p in candidates:
+        try:
+            if p.exists() and p.is_dir():
+                rp = p.resolve()
+                if rp not in seen:
+                    seen.add(rp)
+                    out.append(rp)
+        except OSError:
+            continue
+    return out
+
+
+def default_ollama_models_dirs() -> list[Path]:
+    """Return existing Ollama models root directories (containing manifests/ & blobs/)."""
+    home = Path.home()
+    candidates: list[Path] = []
+    env_dir = os.environ.get("OLLAMA_MODELS", "").strip()
+    if env_dir:
+        candidates.append(Path(env_dir).expanduser())
+    candidates.append(home / ".ollama" / "models")
+    if os.name != "nt":
+        candidates.append(Path("/usr/share/ollama/.ollama/models"))
+
+    out: list[Path] = []
+    seen: set[Path] = set()
+    for p in candidates:
+        try:
+            if (p / "manifests").is_dir() and (p / "blobs").is_dir():
+                rp = p.resolve()
+                if rp not in seen:
+                    seen.add(rp)
+                    out.append(rp)
+        except OSError:
+            continue
+    return out
+
+
+def _walk_bounded(root: Path, *, max_depth: int = 6) -> list[tuple[Path, list[str]]]:
+    """Safely walk ``root`` up to ``max_depth`` levels without following symlink loops."""
+    results: list[tuple[Path, list[str]]] = []
+    stack: list[tuple[Path, int]] = [(root, 0)]
+    seen_dirs: set[Path] = set()
+
+    while stack:
+        current, depth = stack.pop()
+        try:
+            resolved = current.resolve()
+        except OSError:
+            continue
+        if resolved in seen_dirs:
+            continue
+        seen_dirs.add(resolved)
+
+        try:
+            with os.scandir(current) as it:
+                entries = list(it)
+        except OSError:
+            continue
+
+        file_names: list[str] = []
+        subdirs: list[Path] = []
+        for entry in entries:
+            try:
+                if entry.is_file(follow_symlinks=False):
+                    file_names.append(entry.name)
+                elif (
+                    entry.is_dir(follow_symlinks=False)
+                    and depth < max_depth
+                    and entry.name.lower() not in _SKIP_SCAN_DIRS
+                ):
+                    subdirs.append(Path(entry.path))
+            except OSError:
+                continue
+
+        if file_names:
+            results.append((current, sorted(file_names)))
+        for sub in sorted(subdirs, reverse=True):
+            stack.append((sub, depth + 1))
+
+    return results
 
 
 class LocalWeightScanner:
@@ -291,18 +429,36 @@ class LocalWeightScanner:
         include_known_caches: bool = False,
         register: bool = True,
     ) -> tuple[list[ModelRecord], int]:
-        """Scan directories without copying, verify GGUFs, group shards, and register."""
-        roots: list[Path] = [Path(d).expanduser().resolve() for d in directories]
+        """Scan directories or direct file paths without copying, verify GGUFs, and register."""
+        roots: list[Path] = []
+        seen_roots: set[Path] = set()
+
+        def _append_root(raw: Path | str) -> None:
+            raw_s = str(raw).strip()
+            if not raw_s:
+                return
+            try:
+                rp = Path(raw_s).expanduser().resolve()
+            except OSError:
+                return
+            if rp not in seen_roots:
+                seen_roots.add(rp)
+                roots.append(rp)
+
+        for d in directories:
+            _append_root(d)
         if include_known_caches:
             for c in default_cache_directories():
-                if c.resolve() not in roots:
-                    roots.append(c.resolve())
+                _append_root(c)
 
         found: list[ModelRecord] = []
         seen_paths: set[Path] = set()
 
         for root in roots:
-            if not root.exists() or not root.is_dir():
+            try:
+                if not root.exists():
+                    continue
+            except OSError:
                 continue
 
             # Collect GGUFs & Safetensors directories
@@ -311,31 +467,66 @@ class LocalWeightScanner:
             mmproj_by_dir: dict[Path, Path] = {}
             st_dirs: dict[Path, list[Path]] = {}
 
-            for dirpath, _, filenames in os.walk(root):
-                dp = Path(dirpath)
-                for fname in sorted(filenames):
-                    low = fname.lower()
-                    if low.endswith((".part", ".tmp")):
-                        continue
-                    fpath = dp / fname
-                    if low.endswith(".gguf"):
-                        if "mmproj" in low:
-                            mmproj_by_dir.setdefault(dp, fpath)
+            if root.is_file():
+                low = root.name.lower()
+                dp = root.parent
+                if low.endswith(".gguf") and "mmproj" not in low:
+                    with contextlib.suppress(OSError):
+                        for sibling in sorted(dp.iterdir()):
+                            if (
+                                sibling.is_file()
+                                and sibling.name.lower().endswith(".gguf")
+                                and "mmproj" in sibling.name.lower()
+                            ):
+                                mmproj_by_dir.setdefault(dp, sibling)
+                                break
+                    m = _SHARD_RE.match(root.name)
+                    if m:
+                        stem = m.group("stem")
+                        with contextlib.suppress(OSError):
+                            for sibling in sorted(dp.iterdir()):
+                                sm = _SHARD_RE.match(sibling.name)
+                                if sm and sm.group("stem").lower() == stem.lower():
+                                    shard_groups.setdefault(dp / stem, []).append(
+                                        (int(sm.group("idx")), sibling)
+                                    )
+                        if not shard_groups:
+                            single_ggufs.append(root)
+                    else:
+                        single_ggufs.append(root)
+                elif low.endswith(".safetensors") and (dp / "config.json").is_file():
+                    with contextlib.suppress(OSError):
+                        st_dirs[dp] = sorted(
+                            p for p in dp.iterdir() if p.is_file() and p.name.lower().endswith(".safetensors")
+                        )
+            elif root.is_dir():
+                for dp, filenames in _walk_bounded(root, max_depth=6):
+                    for fname in filenames:
+                        low = fname.lower()
+                        if low.endswith((".part", ".tmp")):
                             continue
-                        m = _SHARD_RE.match(fname)
-                        if m:
-                            stem_key = dp / m.group("stem")
-                            shard_groups.setdefault(stem_key, []).append(
-                                (int(m.group("idx")), fpath)
-                            )
-                        else:
-                            single_ggufs.append(fpath)
-                    elif low.endswith(".safetensors"):
-                        st_dirs.setdefault(dp, []).append(fpath)
+                        fpath = dp / fname
+                        if low.endswith(".gguf"):
+                            if "mmproj" in low:
+                                mmproj_by_dir.setdefault(dp, fpath)
+                                continue
+                            m = _SHARD_RE.match(fname)
+                            if m:
+                                stem_key = dp / m.group("stem")
+                                shard_groups.setdefault(stem_key, []).append(
+                                    (int(m.group("idx")), fpath)
+                                )
+                            else:
+                                single_ggufs.append(fpath)
+                        elif low.endswith(".safetensors"):
+                            st_dirs.setdefault(dp, []).append(fpath)
 
             # Process single GGUFs
             for gpath in single_ggufs:
-                resolved = gpath.resolve()
+                try:
+                    resolved = gpath.resolve()
+                except OSError:
+                    continue
                 if resolved in seen_paths:
                     continue
                 seen_paths.add(resolved)
@@ -355,7 +546,10 @@ class LocalWeightScanner:
             # Process multi-part GGUF shards
             for stem_key, shard_items in sorted(shard_groups.items()):
                 shard_items.sort(key=lambda item: item[0])
-                primary = shard_items[0][1].resolve()
+                try:
+                    primary = shard_items[0][1].resolve()
+                except OSError:
+                    continue
                 if primary in seen_paths:
                     continue
                 seen_paths.add(primary)
@@ -402,6 +596,10 @@ class LocalWeightScanner:
                     )
                 )
 
+        if include_known_caches:
+            for ollama_root in default_ollama_models_dirs():
+                found.extend(self._scan_ollama_root(ollama_root, seen_paths))
+
         added = 0
         if register and found:
             for rec in found:
@@ -409,6 +607,99 @@ class LocalWeightScanner:
                 if was_added:
                     added += 1
         return found, added
+
+    @staticmethod
+    def _resolve_ollama_blob(blobs_dir: Path, digest: str) -> Path | None:
+        clean = digest.strip()
+        if not clean:
+            return None
+        cand_names = [clean.replace(":", "-"), clean]
+        for cname in cand_names:
+            p = (blobs_dir / cname).resolve()
+            try:
+                p.relative_to(blobs_dir.resolve())
+            except ValueError:
+                continue
+            if p.is_file():
+                return p
+        return None
+
+    def _scan_ollama_root(
+        self,
+        ollama_root: Path,
+        seen_paths: set[Path],
+    ) -> list[ModelRecord]:
+        """Discover locally stored Ollama GGUF blob weights via Ollama manifest JSON files."""
+        manifests_dir = ollama_root / "manifests"
+        blobs_dir = ollama_root / "blobs"
+        if not manifests_dir.is_dir() or not blobs_dir.is_dir():
+            return []
+
+        found: list[ModelRecord] = []
+        for dp, filenames in _walk_bounded(manifests_dir, max_depth=5):
+            for fname in filenames:
+                mpath = dp / fname
+                try:
+                    data = json.loads(mpath.read_text(encoding="utf-8"))
+                except (OSError, ValueError):
+                    continue
+                if not isinstance(data, dict):
+                    continue
+                layers = data.get("layers")
+                if not isinstance(layers, list):
+                    continue
+
+                model_blob: Path | None = None
+                mmproj_blob: Path | None = None
+                for layer in layers:
+                    if not isinstance(layer, dict):
+                        continue
+                    mtype = str(layer.get("mediaType") or "")
+                    digest = str(layer.get("digest") or "")
+                    if mtype == "application/vnd.ollama.image.model":
+                        model_blob = self._resolve_ollama_blob(blobs_dir, digest)
+                    elif mtype == "application/vnd.ollama.image.projector":
+                        mmproj_blob = self._resolve_ollama_blob(blobs_dir, digest)
+
+                if model_blob is None or model_blob in seen_paths:
+                    continue
+                hdr = parse_gguf_header(model_blob)
+                if not hdr.valid:
+                    continue
+                seen_paths.add(model_blob)
+
+                rel_parts = mpath.relative_to(manifests_dir).parts
+                if len(rel_parts) >= 2:
+                    tag_label = f"{rel_parts[-2]}:{rel_parts[-1]}"
+                else:
+                    tag_label = fname
+                slug = re.sub(r"[^a-z0-9]+", "-", tag_label.lower()).strip("-") or "ollama-model"
+                total_bytes = model_blob.stat().st_size + (
+                    mmproj_blob.stat().st_size if mmproj_blob else 0
+                )
+                q_match = _QUANT_RE.search(tag_label)
+                quant = q_match.group(1).upper() if q_match else "GGUF"
+                found.append(
+                    ModelRecord(
+                        id=f"local-ollama-{slug}",
+                        name=f"Ollama · {tag_label}",
+                        source="local",
+                        local_path=str(model_blob),
+                        format="gguf",
+                        quant=quant,
+                        size_bytes=total_bytes,
+                        shards=[str(model_blob)],
+                        has_mmproj=mmproj_blob is not None,
+                        mmproj_path=str(mmproj_blob) if mmproj_blob else None,
+                        verified=True,
+                        metadata={
+                            "discovered_from": "ollama",
+                            "ollama_tag": tag_label,
+                            **hdr.metadata,
+                        },
+                    )
+                )
+        return found
 
     @staticmethod
     def _build_gguf_record(

@@ -381,22 +381,24 @@ export function OnboardingWizard({
 
   const handleScanLocal = async () => {
     const dir = modelsDir.trim()
-    if (!dir) return
     setScanning(true)
     try {
-      const res = await api.scanModels([dir])
+      const res = await api.scanModels(dir ? [dir] : undefined, true)
+      const foundCount = res.found?.length ?? 0
+      const addedCount = res.added ?? 0
       setScanSummary(
         fmtTemplate(t.onboarding.scanResult, {
-          found: res.found?.length ?? 0,
-          added: res.added ?? 0,
+          found: foundCount,
+          added: addedCount,
         }),
       )
       toast.success(
         fmtTemplate(t.onboarding.scanResult, {
-          found: res.found?.length ?? 0,
-          added: res.added ?? 0,
+          found: foundCount,
+          added: addedCount,
         }),
       )
+      await refreshSetupData()
     } catch (err) {
       toast.error(err instanceof ApiError ? err.message : 'Scan failed')
     } finally {
@@ -646,7 +648,7 @@ export function OnboardingWizard({
                 />
                 <GlassButton
                   onClick={handleScanLocal}
-                  disabled={scanning || !modelsDir.trim()}
+                  disabled={scanning}
                 >
                   {scanning ? t.common.loading : t.onboarding.scanLocalBtn}
                 </GlassButton>

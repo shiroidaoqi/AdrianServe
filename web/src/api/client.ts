@@ -184,11 +184,17 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ source, repo_id }),
     }),
-  scanModels: (directories: string[]) =>
-    request<{ found: unknown[]; added: number }>('/models/scan', {
-      method: 'POST',
-      body: JSON.stringify({ directories }),
-    }),
+  scanModels: (directories?: string[], includeCaches = true) =>
+    request<{ ok?: boolean; found: unknown[]; added: number; saved_dirs?: string[] }>(
+      '/models/scan',
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          ...(directories && directories.length > 0 ? { directories } : {}),
+          include_caches: includeCaches,
+        }),
+      },
+    ),
   pullModel: (payload: {
     source: string
     repo_id: string

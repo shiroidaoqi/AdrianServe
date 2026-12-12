@@ -963,3 +963,59 @@ async def test_scan_engines_download_settings_and_cancel_install_endpoints(
         assert cancel_body["cancelled"] is True
         assert cancelled_signal.is_set()
         assert cancel_body["job"]["status"] == "cancelled"
+
+
+async def test_models_auto_scan_and_manual_dir_persistence(tmp_path: Path) -> None:
+    import struct
+
+    def _write_gguf(p: Path, name: str) -> None:
+        nb = name.encode("utf-8")
+        kb = b"general.name"
+        buf = bytearray(b"GGUF")
+        buf.extend(struct.pack("<IQQ", 3, 0, 1))
+        buf.extend(struct.pack("<Q", len(kb)) + kb)
+        buf.extend(struct.pack("<I", 8))
+        buf.extend(struct.pack("<Q", len(nb)) + nb)
+        buf.extend(b"\x00" * 64)
+        p.write_bytes(bytes(buf))
+
+    app = create_app(
+        tmp_path / "data",
+        hw_prober=_StaticProber(),
+        start_background_tasks=False,
+    )
+
+    extra_dir = tmp_path / "d_drive_models"
+    extra_dir.mkdir(parents=True)
+    _write_gguf(extra_dir / "Alpha-Q4_K_M.gguf", "Alpha-Model")
+
+    async with TestClient(TestServer(app)) as client:
+        # Empty-body auto-scan works with 200
+        auto_empty = await client.post(
+            "/api/v1/models/scan", json={"include_caches": False}
+        )
+        assert auto_empty.status == 200
+
+        # Manually add custom directory -> persisted in saved_dirs & models endpoint
+        add_res = await client.post(
+            "/api/v1/models/scan",
+            json={"directories": [str(extra_dir)], "include_caches": False},
+        )
+        assert add_res.status == 200
+        add_body = await add_res.json()
+        assert add_body["added"] == 1
+        assert str(extra_dir) in add_body["saved_dirs"]
+
+        models_body = await (await client.get("/api/v1/models")).json()
+        assert str(extra_dir) in models_body["scan_dirs"]
+        assert any(m["name"] == "Alpha-Model" for m in models_body["local"])
+
+        # Drop a second model into remembered custom dir -> empty-dir scan discovers it automatically
+        _write_gguf(extra_dir / "Beta-Q8_0.gguf", "Beta-Model")
+        rescan = await client.post(
+            "/api/v1/models/scan", json={"include_caches": False}
+        )
+        assert rescan.status == 200
+        rescan_body = await rescan.json()
+        assert rescan_body["added"] == 1
+        assert any(m["name"] == "Beta-Model" for m in rescan_body["found"])

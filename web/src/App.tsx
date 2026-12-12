@@ -37,6 +37,7 @@ function ConsoleShell() {
   const [recommendedEngine, setRecommendedEngine] = useState<string | undefined>(undefined)
   const [catalog, setCatalog] = useState<ModelCatalogItem[]>([])
   const [localModels, setLocalModels] = useState<LocalModelItem[]>([])
+  const [modelScanDirs, setModelScanDirs] = useState<string[]>([])
   const [byoEndpoints, setByoEndpoints] = useState<ByoEndpoint[]>([])
   const [downloads, setDownloads] = useState<DownloadItem[]>([])
   const [tickets, setTickets] = useState<DownloadTicket[]>([])
@@ -63,6 +64,7 @@ function ConsoleShell() {
         if (modRes) {
           setCatalog(modRes.catalog ?? [])
           setLocalModels(modRes.local ?? [])
+          setModelScanDirs(modRes.scan_dirs ?? [])
           setByoEndpoints(modRes.byo_endpoints ?? [])
         }
         if (dlRes) {
@@ -301,6 +303,7 @@ function ConsoleShell() {
             recommendedEngine={recommendedEngine}
             catalog={catalog}
             localModels={localModels}
+            scanDirs={modelScanDirs}
             byoEndpoints={byoEndpoints}
             downloads={downloads}
             tickets={tickets}

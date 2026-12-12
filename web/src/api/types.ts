@@ -200,6 +200,7 @@ export type ModelsResponse = {
   catalog: ModelCatalogItem[]
   local: LocalModelItem[]
   byo_endpoints?: ByoEndpoint[]
+  scan_dirs?: string[]
 }
 
 export type InspectVariant = {

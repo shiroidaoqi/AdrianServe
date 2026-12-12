@@ -399,3 +399,59 @@ def test_local_weight_scanner_remove_record_deletes_files(tmp_path: Path) -> Non
     assert removed is not None
     assert not gguf.exists()
     assert scanner.load_registry() == []
+
+
+def test_local_weight_scanner_direct_file_and_ollama_manifests(tmp_path: Path) -> None:
+    import hashlib
+    import json
+
+    # Direct single GGUF file path should pick up sibling mmproj
+    direct_dir = tmp_path / "custom_weights"
+    direct_dir.mkdir(parents=True)
+    gguf_file = direct_dir / "Qwen3-8B-Q4_K_M.gguf"
+    mmproj_file = direct_dir / "mmproj-model-f16.gguf"
+    _build_synthetic_gguf(gguf_file, "Qwen3-Direct")
+    _build_synthetic_gguf(mmproj_file, "mmproj")
+
+    scanner = LocalWeightScanner(tmp_path / "models_reg.json")
+    found, added = scanner.scan([gguf_file], include_known_caches=False)
+    assert added == 1
+    assert len(found) == 1
+    assert found[0].name == "Qwen3-Direct"
+    assert found[0].has_mmproj is True
+    assert Path(found[0].mmproj_path or "") == mmproj_file.resolve()
+
+    # Ollama manifests + blobs GGUF discovery
+    ollama_root = tmp_path / "ollama_models"
+    manifest_dir = ollama_root / "manifests" / "registry.ollama.ai" / "library" / "qwen3"
+    blobs_dir = ollama_root / "blobs"
+    manifest_dir.mkdir(parents=True)
+    blobs_dir.mkdir(parents=True)
+
+    blob_src = tmp_path / "ollama_src.gguf"
+    _build_synthetic_gguf(blob_src, "Qwen3-Ollama")
+    blob_bytes = blob_src.read_bytes()
+    digest = f"sha256:{hashlib.sha256(blob_bytes).hexdigest()}"
+    blob_path = blobs_dir / digest.replace(":", "-")
+    blob_path.write_bytes(blob_bytes)
+    (manifest_dir / "8b-Q4_K_M").write_text(
+        json.dumps(
+            {
+                "schemaVersion": 2,
+                "layers": [
+                    {
+                        "mediaType": "application/vnd.ollama.image.model",
+                        "digest": digest,
+                        "size": len(blob_bytes),
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    ollama_found = scanner._scan_ollama_root(ollama_root, set())
+    assert len(ollama_found) == 1
+    assert ollama_found[0].name == "Ollama · qwen3:8b-Q4_K_M"
+    assert ollama_found[0].quant == "Q4_K_M"
+    assert Path(ollama_found[0].local_path or "") == blob_path.resolve()

@@ -77,6 +77,7 @@ export function ModelsEnginesTab({
   recommendedEngine,
   catalog,
   localModels,
+  scanDirs = [],
   byoEndpoints,
   downloads,
   tickets,
@@ -90,6 +91,7 @@ export function ModelsEnginesTab({
   recommendedEngine?: string
   catalog: ModelCatalogItem[]
   localModels: LocalModelItem[]
+  scanDirs?: string[]
   byoEndpoints: ByoEndpoint[]
   downloads: DownloadItem[]
   tickets: DownloadTicket[]
@@ -132,10 +134,11 @@ export function ModelsEnginesTab({
   const [deleteDiskFiles, setDeleteDiskFiles] = useState(true)
   const [deletingModel, setDeletingModel] = useState(false)
 
-  // Scan local weights dialog
+  // Scan local weights dialog & auto-scan state
   const [scanOpen, setScanOpen] = useState(false)
   const [scanDirsText, setScanDirsText] = useState('')
   const [scanning, setScanning] = useState(false)
+  const [autoScanningLocal, setAutoScanningLocal] = useState(false)
 
   // Scan local engines dialog
   const [scanEngOpen, setScanEngOpen] = useState(false)
@@ -438,6 +441,31 @@ export function ModelsEnginesTab({
     }
   }
 
+  const handleAutoScanLocal = async () => {
+    setAutoScanningLocal(true)
+    try {
+      const res = await api.scanModels(undefined, true)
+      const foundCount = res.found?.length ?? 0
+      const addedCount = res.added ?? 0
+      if (foundCount > 0) {
+        toast.success(
+          fmtTemplate(t.onboarding.scanResult, {
+            found: foundCount,
+            added: addedCount,
+          }),
+        )
+        setHubView('local')
+      } else {
+        toast.info(t.models.autoScanNoneToast)
+      }
+      await onRefresh()
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.message : 'Auto-scan failed')
+    } finally {
+      setAutoScanningLocal(false)
+    }
+  }
+
   const handleScanLocal = async () => {
     const dirs = scanDirsText
       .split(/\r?\n/)
@@ -446,14 +474,20 @@ export function ModelsEnginesTab({
     if (dirs.length === 0) return
     setScanning(true)
     try {
-      const res = await api.scanModels(dirs)
+      const res = await api.scanModels(dirs, true)
+      const foundCount = res.found?.length ?? 0
+      const addedCount = res.added ?? 0
       toast.success(
         fmtTemplate(t.onboarding.scanResult, {
-          found: res.found?.length ?? 0,
-          added: res.added ?? 0,
+          found: foundCount,
+          added: addedCount,
         }),
       )
       setScanOpen(false)
+      setScanDirsText('')
+      if (foundCount > 0) {
+        setHubView('local')
+      }
       await onRefresh()
     } catch (err) {
       toast.error(err instanceof ApiError ? err.message : 'Scan failed')
@@ -1097,13 +1131,23 @@ export function ModelsEnginesTab({
               ]}
             />
 
+            <GlassButton
+              size="sm"
+              icon={<HugeiconsIcon icon={FolderSearchIcon} />}
+              iconPosition="start"
+              onClick={() => void handleAutoScanLocal()}
+              disabled={autoScanningLocal}
+            >
+              {autoScanningLocal ? t.common.loading : t.models.autoScanLocalBtn}
+            </GlassButton>
+
             <GlassDialog open={scanOpen} onOpenChange={setScanOpen}>
               <GlassDialogTrigger
                 size="sm"
-                icon={<HugeiconsIcon icon={FolderSearchIcon} />}
+                icon={<HugeiconsIcon icon={Add01Icon} />}
                 iconPosition="start"
               >
-                {t.onboarding.scanLocalBtn}
+                {t.models.addManualPathBtn}
               </GlassDialogTrigger>
               <GlassDialogContent>
                 <GlassDialogIcon>
@@ -1111,6 +1155,24 @@ export function ModelsEnginesTab({
                 </GlassDialogIcon>
                 <GlassDialogTitle>{t.models.scanLocalTitle}</GlassDialogTitle>
                 <GlassDialogDescription>{t.models.scanLocalDesc}</GlassDialogDescription>
+                {scanDirs.length > 0 && (
+                  <div className="space-y-1.5">
+                    <div className="text-[11px] font-semibold text-slate-500">
+                      {t.models.savedScanDirsLabel}
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {scanDirs.map((dir) => (
+                        <span
+                          key={dir}
+                          className="max-w-full truncate rounded-full border border-slate-900/10 bg-white/80 px-2.5 py-0.5 font-mono text-[11px] text-slate-700"
+                          title={dir}
+                        >
+                          {dir}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                )}
                 <div className="min-h-0 overflow-y-auto p-0.5">
                   <textarea
                     rows={4}
@@ -1126,9 +1188,9 @@ export function ModelsEnginesTab({
                     material="tinted"
                     className="h-12 rounded-full bg-[#0088ff] px-5 text-[15px] font-semibold text-white"
                     onClick={handleScanLocal}
-                    disabled={scanning}
+                    disabled={scanning || !scanDirsText.trim()}
                   >
-                    {scanning ? t.common.loading : t.common.scan}
+                    {scanning ? t.common.loading : t.models.scanAndRememberBtn}
                   </GlassButton>
                 </GlassDialogFooter>
               </GlassDialogContent>
@@ -1526,8 +1588,31 @@ export function ModelsEnginesTab({
 
             <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
               {filteredLocal.length === 0 ? (
-                <div className="col-span-full rounded-2xl border border-white/70 bg-white/45 p-8 text-center text-sm text-slate-500">
-                  {t.common.noData}
+                <div className="col-span-full space-y-3 rounded-2xl border border-white/70 bg-white/45 p-8 text-center text-sm text-slate-600">
+                  <p>{localModels.length === 0 ? t.models.localEmptyHint : t.common.noData}</p>
+                  {localModels.length === 0 && (
+                    <div className="flex flex-wrap items-center justify-center gap-2">
+                      <GlassButton
+                        size="sm"
+                        material="tinted"
+                        className="bg-[#0A84FF] text-white"
+                        icon={<HugeiconsIcon icon={FolderSearchIcon} />}
+                        iconPosition="start"
+                        onClick={() => void handleAutoScanLocal()}
+                        disabled={autoScanningLocal}
+                      >
+                        {autoScanningLocal ? t.common.loading : t.models.autoScanLocalBtn}
+                      </GlassButton>
+                      <GlassButton
+                        size="sm"
+                        icon={<HugeiconsIcon icon={Add01Icon} />}
+                        iconPosition="start"
+                        onClick={() => setScanOpen(true)}
+                      >
+                        {t.models.addManualPathBtn}
+                      </GlassButton>
+                    </div>
+                  )}
                 </div>
               ) : (
                 filteredLocal.map((m) => (

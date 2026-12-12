@@ -451,6 +451,48 @@ class AppRuntime:
             **status_payload,
         }
 
+    async def scan_local_models_async(
+        self,
+        directories: list[str] | None = None,
+        *,
+        include_known_caches: bool = True,
+        persist_dirs: bool = True,
+    ) -> dict[str, Any]:
+        """Auto-scan managed models dir, remembered custom paths, and standard caches."""
+        cfg = self.config_manager.config
+        cleaned_input = [str(d).strip() for d in (directories or []) if str(d).strip()]
+        merged: list[str] = []
+        for raw_entry in (cfg.storage.models_dir, *cfg.storage.model_scan_dirs, *cleaned_input):
+            s = str(raw_entry or "").strip()
+            if s and s not in merged:
+                merged.append(s)
+
+        found, added = await asyncio.to_thread(
+            self.scanner.scan,
+            merged,
+            include_known_caches=include_known_caches,
+            register=True,
+        )
+
+        if persist_dirs and cleaned_input:
+            new_cfg = cfg.model_copy(deep=True)
+            saved = list(new_cfg.storage.model_scan_dirs)
+            changed = False
+            for d in cleaned_input:
+                if d not in saved and d != (new_cfg.storage.models_dir or "").strip():
+                    saved.append(d)
+                    changed = True
+            if changed:
+                new_cfg.storage.model_scan_dirs = saved
+                self.config_manager.save(new_cfg)
+
+        return {
+            "ok": True,
+            "found": [m.model_dump(mode="json") for m in found],
+            "added": added,
+            "saved_dirs": list(self.config_manager.config.storage.model_scan_dirs),
+        }
+
     def resolve_model_record(self, model_id: str) -> ModelRecord | None:
         for rec in self.scanner.load_registry():
             if rec.id == model_id or rec.name == model_id:
@@ -599,6 +641,8 @@ def create_app(
         if rt.start_background_tasks:
             with contextlib.suppress(Exception):
                 await rt.scan_local_engines_async(include_system=True, persist=False)
+            with contextlib.suppress(Exception):
+                await rt.scan_local_models_async(include_known_caches=True, persist_dirs=False)
             await rt.telemetry.start()
             await rt.lifecycle.start_watchdog()
 
@@ -1342,7 +1386,12 @@ def create_app(
                 )
 
         return web.json_response(
-            {"catalog": catalog_items, "local": local_items, "byo_endpoints": byo_items}
+            {
+                "catalog": catalog_items,
+                "local": local_items,
+                "byo_endpoints": byo_items,
+                "scan_dirs": list(rt.config_manager.config.storage.model_scan_dirs),
+            }
         )
 
     async def handle_search_models(request: web.Request) -> web.Response:
@@ -1389,20 +1438,25 @@ def create_app(
             return web.json_response({"error": str(exc)}, status=502)
 
     async def handle_scan_models(request: web.Request) -> web.Response:
-        body = await request.json()
-        dirs = body.get("directories")
-        if not isinstance(dirs, list) or not dirs:
-            dirs = [rt.config_manager.config.storage.models_dir]
-        found, added = rt.scanner.scan(dirs, include_known_caches=bool(body.get("include_caches")))
+        raw_body = await request.text()
+        body: dict[str, Any] = {}
+        if raw_body.strip():
+            body = json.loads(raw_body)
+        dirs_raw = body.get("directories")
+        dirs = [str(d) for d in dirs_raw] if isinstance(dirs_raw, list) else None
+        include_caches = bool(body.get("include_caches", True))
+        payload = await rt.scan_local_models_async(
+            directories=dirs,
+            include_known_caches=include_caches,
+            persist_dirs=bool(dirs),
+        )
         rt.store.record_audit(
             event="models.scan",
             action="scan",
             actor="user",
-            detail=f"found={len(found)}, added={added}",
+            detail=f"found={len(payload['found'])}, added={payload['added']}",
         )
-        return web.json_response(
-            {"found": [m.model_dump(mode="json") for m in found], "added": added}
-        )
+        return web.json_response(payload)
 
     async def handle_pull_model(request: web.Request) -> web.Response:
         body = await request.json()
