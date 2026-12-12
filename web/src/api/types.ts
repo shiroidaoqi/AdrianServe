@@ -42,13 +42,25 @@ export type SystemHealth = {
   checks?: Array<{ name: string; ok: boolean; detail?: string }>
 }
 
-export type BackgroundJob = {
+export type EngineInstallJob = {
   id?: string
   kind?: string
-  status?: string
+  engine_id?: string
+  status?: 'running' | 'completed' | 'failed' | string
+  stage?: string
   progress?: number
+  filename?: string | null
+  downloaded_bytes?: number | null
+  total_bytes?: number | null
+  speed_bps?: number | null
+  eta_seconds?: number | null
+  file_index?: number | null
+  file_count?: number | null
   message?: string
-} | null
+  error?: string | null
+}
+
+export type BackgroundJob = EngineInstallJob | null
 
 export type TuningParams = {
   ctx_size?: number
@@ -118,6 +130,7 @@ export type EngineInfo = {
   custom?: boolean
   kind?: 'builtin' | 'openai_endpoint' | 'local_binary' | string
   tuning_capabilities?: EngineTuningCapabilities
+  install_job?: EngineInstallJob | null
   base_url?: string | null
   default_model?: string | null
   executable_path?: string | null

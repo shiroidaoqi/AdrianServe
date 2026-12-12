@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import sys
 import tarfile
+import time
 import zipfile
 from collections.abc import Awaitable, Callable
 from pathlib import Path
@@ -277,6 +278,10 @@ class EngineInstaller:
         filename: str,
         expected_sha: str | None,
         on_progress: ProgressCallback | None,
+        file_index: int = 1,
+        file_count: int = 1,
+        pct_start: float = 0.0,
+        pct_end: float = 95.0,
     ) -> str:
         archive_path = target_dir / filename
         part_path = target_dir / f"{filename}.part"
@@ -286,25 +291,81 @@ class EngineInstaller:
         async with client.get(dl_url, proxy=self.proxy_url) as resp:
             resp.raise_for_status()
             total = int(resp.headers.get("Content-Length", "0") or 0)
+            started_at = time.monotonic()
+            last_emit = 0.0
+            dl_span = max(1.0, (pct_end - pct_start) - 4.0)
+
+            await self._emit(
+                on_progress,
+                {
+                    "type": "progress",
+                    "engine_id": adapter.engine_id,
+                    "stage": "downloading",
+                    "filename": filename,
+                    "file_index": file_index,
+                    "file_count": file_count,
+                    "downloaded_bytes": 0,
+                    "total_bytes": total,
+                    "speed_bps": 0.0,
+                    "eta_seconds": None,
+                    "pct": round(pct_start, 1),
+                },
+            )
+
             with part_path.open("wb") as fh:
                 async for chunk in resp.content.iter_chunked(262_144):
                     fh.write(chunk)
                     hasher.update(chunk)
                     downloaded += len(chunk)
-                    pct = (downloaded / total * 100.0) if total > 0 else 0.0
-                    await self._emit(
-                        on_progress,
-                        {
-                            "type": "progress",
-                            "engine_id": adapter.engine_id,
-                            "stage": "downloading",
-                            "downloaded_bytes": downloaded,
-                            "total_bytes": total,
-                            "pct": round(pct, 1),
-                        },
-                    )
+                    now = time.monotonic()
+                    if last_emit == 0.0 or now - last_emit >= 0.2 or (total > 0 and downloaded >= total):
+                        last_emit = now
+                        elapsed = max(0.05, now - started_at)
+                        speed_bps = downloaded / elapsed
+                        eta_seconds = (
+                            round((total - downloaded) / speed_bps, 1)
+                            if (total > 0 and speed_bps > 1.0 and downloaded < total)
+                            else 0.0
+                        )
+                        overall_pct = (
+                            pct_start + (downloaded / total * dl_span)
+                            if total > 0
+                            else pct_start + dl_span * 0.5
+                        )
+                        await self._emit(
+                            on_progress,
+                            {
+                                "type": "progress",
+                                "engine_id": adapter.engine_id,
+                                "stage": "downloading",
+                                "filename": filename,
+                                "file_index": file_index,
+                                "file_count": file_count,
+                                "downloaded_bytes": downloaded,
+                                "total_bytes": total,
+                                "speed_bps": round(speed_bps, 1),
+                                "eta_seconds": eta_seconds,
+                                "pct": round(min(pct_end - 3.0, overall_pct), 1),
+                            },
+                        )
         os.replace(part_path, archive_path)
 
+        await self._emit(
+            on_progress,
+            {
+                "type": "progress",
+                "engine_id": adapter.engine_id,
+                "stage": "verifying",
+                "filename": filename,
+                "file_index": file_index,
+                "file_count": file_count,
+                "downloaded_bytes": downloaded,
+                "total_bytes": total,
+                "speed_bps": 0.0,
+                "eta_seconds": 0.0,
+                "pct": round(max(pct_start, pct_end - 2.0), 1),
+            },
+        )
         actual_sha = hasher.hexdigest().lower()
         if expected_sha and actual_sha != expected_sha.lower():
             archive_path.unlink(missing_ok=True)
@@ -318,13 +379,20 @@ class EngineInstaller:
                 "type": "progress",
                 "engine_id": adapter.engine_id,
                 "stage": "extracting",
-                "pct": 95.0,
+                "filename": filename,
+                "file_index": file_index,
+                "file_count": file_count,
+                "downloaded_bytes": downloaded,
+                "total_bytes": total,
+                "speed_bps": 0.0,
+                "eta_seconds": 0.0,
+                "pct": round(max(pct_start, pct_end - 1.0), 1),
             },
         )
         if archive_path.suffix.lower() == ".zip":
-            safe_extract_zip(archive_path, target_dir)
+            await asyncio.to_thread(safe_extract_zip, archive_path, target_dir)
         else:
-            safe_extract_tar(archive_path, target_dir)
+            await asyncio.to_thread(safe_extract_tar, archive_path, target_dir)
 
         archive_path.unlink(missing_ok=True)
         return actual_sha
@@ -388,25 +456,25 @@ class EngineInstaller:
                     github_mirror=self.github_mirror,
                 )
 
-            actual_sha = await self._download_verify_and_extract(
-                client=client,
-                adapter=adapter,
-                target_dir=target_dir,
-                dl_url=dl_url,
-                filename=filename,
-                expected_sha=expected_sha,
-                on_progress=on_progress,
-            )
-
-            for comp_url, comp_name, comp_sha in companions:
-                await self._download_verify_and_extract(
+            all_archives = [(dl_url, filename, expected_sha), *companions]
+            total_files = len(all_archives)
+            span = 97.0 / max(1, total_files)
+            actual_sha = ""
+            for idx, (arch_url, arch_name, arch_sha) in enumerate(all_archives, start=1):
+                pct_start = round(2.0 + (idx - 1) * span, 1)
+                pct_end = round(2.0 + idx * span, 1)
+                actual_sha = await self._download_verify_and_extract(
                     client=client,
                     adapter=adapter,
                     target_dir=target_dir,
-                    dl_url=comp_url,
-                    filename=comp_name,
-                    expected_sha=comp_sha,
+                    dl_url=arch_url,
+                    filename=arch_name,
+                    expected_sha=arch_sha,
                     on_progress=on_progress,
+                    file_index=idx,
+                    file_count=total_files,
+                    pct_start=pct_start,
+                    pct_end=pct_end,
                 )
 
             await self._emit(
@@ -415,6 +483,9 @@ class EngineInstaller:
                     "type": "complete",
                     "engine_id": adapter.engine_id,
                     "stage": "installed",
+                    "filename": filename,
+                    "file_index": total_files,
+                    "file_count": total_files,
                     "pct": 100.0,
                     "sha256": actual_sha,
                 },

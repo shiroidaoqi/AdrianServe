@@ -6,6 +6,7 @@ import asyncio
 import sys
 import time
 from pathlib import Path
+from typing import Any
 
 from aiohttp import web
 from aiohttp.test_utils import TestClient, TestServer
@@ -783,3 +784,96 @@ async def test_ollama_tag_activation_without_local_gguf(tmp_path: Path) -> None:
         assert st["active_engine"] == "ollama"
         assert st["active_model"] == "qwen3:8b"
         assert st["lifecycle"]["engine_state"] == "running"
+
+
+async def test_engine_install_sse_and_duplicate_guard(
+    tmp_path: Path, monkeypatch: Any
+) -> None:
+    from adrianserve.engines.installer import EngineInstaller
+
+    app = create_app(
+        tmp_path / "state",
+        hw_prober=_StaticProber(),
+        start_background_tasks=False,
+    )
+    rt = app[RUNTIME_KEY]
+    recorded_events: list[dict[str, Any]] = []
+    orig_broadcast = rt.broadcast_event
+
+    async def spy_broadcast(ev: dict[str, Any]) -> None:
+        recorded_events.append(dict(ev))
+        await orig_broadcast(ev)
+
+    monkeypatch.setattr(rt, "broadcast_event", spy_broadcast)
+
+    release_gate = asyncio.Event()
+
+    async def fake_install(
+        self: EngineInstaller,
+        adapter: Any,
+        artifact: Any,
+        *,
+        on_progress: Any = None,
+        session: Any = None,
+    ) -> Path:
+        if on_progress is not None:
+            await on_progress(
+                {
+                    "type": "progress",
+                    "engine_id": adapter.engine_id,
+                    "stage": "downloading",
+                    "filename": "llama-test.zip",
+                    "file_index": 1,
+                    "file_count": 2,
+                    "downloaded_bytes": 524_288,
+                    "total_bytes": 1_048_576,
+                    "speed_bps": 524_288.0,
+                    "eta_seconds": 1.0,
+                    "pct": 25.0,
+                }
+            )
+        await release_gate.wait()
+        if on_progress is not None:
+            await on_progress(
+                {
+                    "type": "complete",
+                    "engine_id": adapter.engine_id,
+                    "stage": "installed",
+                    "filename": "llama-test.zip",
+                    "file_index": 2,
+                    "file_count": 2,
+                    "pct": 100.0,
+                }
+            )
+        return tmp_path / "engines" / adapter.engine_id
+
+    monkeypatch.setattr(EngineInstaller, "install", fake_install)
+
+    async with TestClient(TestServer(app)) as client:
+        first = await client.post("/api/v1/engines/llama.cpp/install", json={})
+        assert first.status == 200
+        first_body = await first.json()
+        assert first_body["job"]["status"] == "running"
+        assert first_body["job"]["engine_id"] == "llama.cpp"
+
+        await asyncio.sleep(0.05)
+
+        dup = await client.post("/api/v1/engines/llama.cpp/install", json={})
+        assert dup.status == 200
+        dup_body = await dup.json()
+        assert dup_body["already_running"] is True
+        assert dup_body["job_id"] == first_body["job_id"]
+
+        eng_res = await (await client.get("/api/v1/engines")).json()
+        llama_entry = next(e for e in eng_res["engines"] if e["id"] == "llama.cpp")
+        assert llama_entry["install_job"]["status"] == "running"
+        assert llama_entry["install_job"]["progress"] == 25.0
+        assert llama_entry["install_job"]["filename"] == "llama-test.zip"
+
+        release_gate.set()
+        await asyncio.sleep(0.05)
+
+        install_events = [e for e in recorded_events if e.get("type") == "engine_install"]
+        assert any(e.get("event") == "started" for e in install_events)
+        assert any(e.get("event") == "progress" and e.get("progress") == 25.0 for e in install_events)
+        assert any(e.get("event") == "complete" and e.get("progress") == 100.0 for e in install_events)

@@ -270,6 +270,7 @@ class AppRuntime:
         self._sessions: dict[str, float] = {}
         self.rate_limiter = LoginRateLimiter()
         self.current_job: dict[str, Any] | None = None
+        self.engine_install_jobs: dict[str, dict[str, Any]] = {}
         self.tps_history: deque[float] = deque(maxlen=30)
         self.web_dist_dir = web_dist_dir or _default_web_dist_dir()
         self.enable_mcp = enable_mcp
@@ -738,14 +739,15 @@ def create_app(
     async def handle_get_engines(_request: web.Request) -> web.Response:
         cfg = rt.config_manager.config
         engines_dir = Path(cfg.storage.engines_dir or (rt.data_dir / "engines"))
-        return web.json_response(
-            rt.registry.list_status(
-                rt.get_hw(),
-                engines_dir,
-                active_engine=cfg.active_engine,
-                running=rt.lifecycle.is_running,
-            )
+        payload = rt.registry.list_status(
+            rt.get_hw(),
+            engines_dir,
+            active_engine=cfg.active_engine,
+            running=rt.lifecycle.is_running,
         )
+        for entry in payload["engines"]:
+            entry["install_job"] = rt.engine_install_jobs.get(entry["id"])
+        return web.json_response(payload)
 
     async def handle_install_engine(request: web.Request) -> web.Response:
         engine_id = request.match_info["id"]
@@ -753,6 +755,17 @@ def create_app(
             adapter = rt.registry.get(engine_id)
         except KeyError as exc:
             return web.json_response({"error": str(exc)}, status=404)
+
+        existing = rt.engine_install_jobs.get(engine_id)
+        if existing and existing.get("status") == "running":
+            return web.json_response(
+                {
+                    "ok": True,
+                    "job_id": existing["id"],
+                    "already_running": True,
+                    "job": existing,
+                }
+            )
 
         cfg = rt.config_manager.config
         engines_dir = Path(cfg.storage.engines_dir or (rt.data_dir / "engines"))
@@ -763,23 +776,62 @@ def create_app(
             mirror_region=cfg.mirror.region,
         )
         job_id = uuid.uuid4().hex[:10]
-        rt.current_job = {
-            "id": job_id,
-            "kind": "engine_install",
-            "status": "running",
-            "progress": 0,
-            "message": f"Installing {engine_id}",
-        }
 
-        async def _progress(ev: dict[str, Any]) -> None:
-            rt.current_job = {
+        def _build_job(
+            *,
+            status: str,
+            stage: str,
+            pct: float,
+            message: str,
+            ev: dict[str, Any] | None = None,
+            error: str | None = None,
+        ) -> dict[str, Any]:
+            ev_data = ev or {}
+            return {
                 "id": job_id,
                 "kind": "engine_install",
-                "status": "completed" if ev.get("type") == "complete" else "running",
-                "progress": ev.get("pct", 0),
-                "message": f"{engine_id}: {ev.get('stage', 'installing')}",
+                "engine_id": engine_id,
+                "status": status,
+                "stage": stage,
+                "progress": float(pct),
+                "filename": ev_data.get("filename"),
+                "downloaded_bytes": ev_data.get("downloaded_bytes"),
+                "total_bytes": ev_data.get("total_bytes"),
+                "speed_bps": ev_data.get("speed_bps"),
+                "eta_seconds": ev_data.get("eta_seconds"),
+                "file_index": ev_data.get("file_index"),
+                "file_count": ev_data.get("file_count"),
+                "message": message,
+                "error": error,
             }
-            await rt.broadcast_event({"type": "engine_install", **ev})
+
+        initial_job = _build_job(
+            status="running",
+            stage="starting",
+            pct=1.0,
+            message=f"{engine_id}: starting",
+        )
+        rt.engine_install_jobs[engine_id] = initial_job
+        rt.current_job = initial_job
+        await rt.broadcast_event({"type": "engine_install", "event": "started", **initial_job})
+
+        async def _progress(ev: dict[str, Any]) -> None:
+            ev_type = str(ev.get("type") or "progress")
+            stage = str(ev.get("stage") or "installing")
+            pct = float(ev.get("pct", 0) or 0)
+            status = "completed" if ev_type == "complete" else "running"
+            if status == "completed":
+                pct = 100.0
+            job_payload = _build_job(
+                status=status,
+                stage=stage,
+                pct=pct,
+                message=f"{engine_id}: {stage}",
+                ev=ev,
+            )
+            rt.engine_install_jobs[engine_id] = job_payload
+            rt.current_job = job_payload
+            await rt.broadcast_event({"type": "engine_install", "event": ev_type, **job_payload})
 
         async def _run() -> None:
             try:
@@ -788,23 +840,27 @@ def create_app(
                     event="engine.install", action="install", actor="user", detail=engine_id
                 )
             except Exception as exc:  # noqa: BLE001
-                rt.current_job = {
-                    "id": job_id,
-                    "kind": "engine_install",
-                    "status": "failed",
-                    "progress": 0,
-                    "message": str(exc),
-                }
+                err_msg = str(exc)
+                failed_job = _build_job(
+                    status="failed",
+                    stage="failed",
+                    pct=0.0,
+                    message=err_msg,
+                    error=err_msg,
+                )
+                rt.engine_install_jobs[engine_id] = failed_job
+                rt.current_job = failed_job
+                await rt.broadcast_event({"type": "engine_install", "event": "failed", **failed_job})
                 rt.store.record_audit(
                     event="engine.install",
                     action="install",
                     actor="user",
                     outcome="error",
-                    detail=f"{engine_id}: {exc}",
+                    detail=f"{engine_id}: {err_msg}",
                 )
 
         asyncio.create_task(_run(), name=f"adrianserve-install-{engine_id}")
-        return web.json_response({"ok": True, "job_id": job_id})
+        return web.json_response({"ok": True, "job_id": job_id, "job": initial_job})
 
     async def handle_activate_engine(request: web.Request) -> web.Response:
         engine_id = request.match_info["id"]

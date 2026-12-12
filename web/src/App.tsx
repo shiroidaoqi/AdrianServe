@@ -6,6 +6,7 @@ import type {
   DownloadItem,
   DownloadTicket,
   EngineInfo,
+  EngineInstallJob,
   LocalModelItem,
   ModelCatalogItem,
   StatusResponse,
@@ -135,7 +136,38 @@ function ConsoleShell() {
       es = new EventSource('./api/v1/events')
       es.onmessage = (ev) => {
         try {
-          const msg = JSON.parse(ev.data) as { type?: string }
+          const msg = JSON.parse(ev.data) as {
+            type?: string
+            engine_id?: string
+            status?: string
+          } & Partial<EngineInstallJob>
+          if (msg.type === 'engine_install' && msg.engine_id) {
+            const jobPatch: EngineInstallJob = {
+              id: msg.id,
+              kind: 'engine_install',
+              engine_id: msg.engine_id,
+              status: msg.status,
+              stage: msg.stage,
+              progress: msg.progress,
+              filename: msg.filename,
+              downloaded_bytes: msg.downloaded_bytes,
+              total_bytes: msg.total_bytes,
+              speed_bps: msg.speed_bps,
+              eta_seconds: msg.eta_seconds,
+              file_index: msg.file_index,
+              file_count: msg.file_count,
+              message: msg.message,
+              error: msg.error,
+            }
+            setStatus((prev) => (prev ? { ...prev, job: jobPatch } : prev))
+            setEngines((prev) =>
+              prev.map((e) => (e.id === msg.engine_id ? { ...e, install_job: jobPatch } : e)),
+            )
+            if (msg.status === 'completed' || msg.status === 'failed') {
+              pollNow()
+            }
+            return
+          }
           if (
             msg.type &&
             [

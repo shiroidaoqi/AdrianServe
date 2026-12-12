@@ -28,6 +28,7 @@ import type {
   SearchRepoItem,
 } from '@/api/types'
 import { CategoryIcon } from '@/components/CategoryIcons'
+import { EngineInstallProgress } from '@/components/EngineInstallProgress'
 import {
   AppleSwitch,
   CopySnippetButton,
@@ -217,7 +218,8 @@ export function ModelsEnginesTab({
     setBusyEngineId(id)
     try {
       await api.installEngine(id)
-      toast.success(`${id}: install started`)
+      const label = engines.find((e) => e.id === id)?.display_name ?? id
+      toast.success(fmtTemplate(t.models.installStartedToast, { name: label }))
       await onRefresh()
     } catch (err) {
       toast.error(err instanceof ApiError ? err.message : 'Engine install failed')
@@ -798,21 +800,12 @@ export function ModelsEnginesTab({
         </div>
 
         {job?.kind === 'engine_install' && (
-          <div
-            className={`mt-4 flex flex-wrap items-center justify-between gap-2 rounded-2xl border px-4 py-2.5 text-xs ${
-              job.status === 'failed'
-                ? 'border-rose-500/25 bg-rose-50/80 text-rose-800'
-                : job.status === 'completed'
-                  ? 'border-emerald-500/25 bg-emerald-50/80 text-emerald-800'
-                  : 'border-sky-500/25 bg-sky-50/80 text-sky-900'
-            }`}
-          >
-            <span className="font-medium">{job.message}</span>
-            {typeof job.progress === 'number' && job.status !== 'failed' && (
-              <span className="font-mono font-semibold tabular-nums">
-                {Math.round(job.progress)}%
-              </span>
-            )}
+          <div className="mt-4">
+            <EngineInstallProgress
+              job={job}
+              engineName={engines.find((e) => e.id === job.engine_id)?.display_name}
+              variant="banner"
+            />
           </div>
         )}
 
@@ -821,13 +814,21 @@ export function ModelsEnginesTab({
             const isRec = recommendedEngine === eng.id
             const showWslNotice =
               eng.id.toLowerCase().includes('vllm') || Boolean(eng.warning)
+            const engJob =
+              eng.install_job ??
+              (job?.kind === 'engine_install' && job.engine_id === eng.id ? job : null)
+            const isInstalling = engJob?.status === 'running' || busyEngineId === eng.id
+            const installFailed = engJob?.status === 'failed'
+            const pctLabel = Math.round(engJob?.progress ?? 0)
             return (
               <div
                 key={eng.id}
                 className={`flex flex-col justify-between rounded-2xl border p-4 transition ${
                   eng.running
                     ? 'border-[#0A84FF]/40 bg-[#0A84FF]/6'
-                    : 'border-white/75 bg-white/55'
+                    : isInstalling
+                      ? 'border-[#0A84FF]/30 bg-sky-50/45'
+                      : 'border-white/75 bg-white/55'
                 }`}
               >
                 <div>
@@ -852,13 +853,27 @@ export function ModelsEnginesTab({
                     </div>
 
                     <StatusPill
-                      tone={eng.running ? 'emerald' : eng.installed ? 'blue' : 'neutral'}
+                      tone={
+                        eng.running
+                          ? 'emerald'
+                          : isInstalling
+                            ? 'blue'
+                            : installFailed
+                              ? 'rose'
+                              : eng.installed
+                                ? 'blue'
+                                : 'neutral'
+                      }
                     >
                       {eng.running
                         ? t.common.running
-                        : eng.installed
-                          ? t.common.installed
-                          : t.common.notInstalled}
+                        : isInstalling
+                          ? fmtTemplate(t.models.installingBtn, { pct: pctLabel })
+                          : installFailed
+                            ? t.models.installStages.failed
+                            : eng.installed
+                              ? t.common.installed
+                              : t.common.notInstalled}
                     </StatusPill>
                   </div>
 
@@ -873,6 +888,13 @@ export function ModelsEnginesTab({
                       </span>
                     ))}
                   </div>
+
+                  {engJob &&
+                    (engJob.status === 'running' ||
+                      engJob.status === 'failed' ||
+                      (engJob.status === 'completed' && !eng.installed)) && (
+                      <EngineInstallProgress job={engJob} variant="card" />
+                    )}
 
                   {showWslNotice && (
                     <div className="mt-2.5 rounded-xl border border-amber-500/20 bg-amber-50/75 px-2.5 py-1.5 text-[11px] text-amber-800">
@@ -892,10 +914,14 @@ export function ModelsEnginesTab({
                     {!eng.installed && eng.supported && (
                       <GlassButton
                         size="sm"
-                        disabled={busyEngineId === eng.id}
+                        disabled={isInstalling}
                         onClick={() => handleInstallEngine(eng.id)}
                       >
-                        {busyEngineId === eng.id ? t.common.loading : t.common.install}
+                        {isInstalling
+                          ? fmtTemplate(t.models.installingBtn, { pct: pctLabel })
+                          : installFailed
+                            ? t.models.retryInstallBtn
+                            : t.common.install}
                       </GlassButton>
                     )}
                     {eng.custom && (

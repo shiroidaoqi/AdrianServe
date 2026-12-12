@@ -213,11 +213,23 @@ async def test_github_prerelease_fallback_cudart_companion_and_strata_targz(
     local_art = art.model_copy(update={"url": str(server.make_url("/repos/ggml-org/llama.cpp/releases/latest"))})
 
     installer = EngineInstaller(tmp_path / "engines")
-    installed_exe = await installer.install(llama, local_art)
+    events: list[dict] = []
+    installed_exe = await installer.install(llama, local_art, on_progress=events.append)
     dest_dir = llama.engine_dir(tmp_path / "engines")
     assert installed_exe == dest_dir / "llama-server.exe"
     assert (dest_dir / "llama-server.exe").is_file()
     assert (dest_dir / "cudart64_12.dll").is_file()
+
+    pcts = [float(e["pct"]) for e in events]
+    assert pcts == sorted(pcts)
+    assert events[-1]["type"] == "complete"
+    assert events[-1]["pct"] == 100.0
+    dl_events = [e for e in events if e.get("stage") == "downloading"]
+    assert dl_events
+    assert all(e.get("file_count") == 2 for e in dl_events)
+    assert {e.get("file_index") for e in dl_events} == {1, 2}
+    assert all(e.get("filename") for e in dl_events)
+    assert any("speed_bps" in e for e in dl_events)
 
     # Strata Windows CUDA matches .tar.gz release assets
     strata_art = reg.get("strata").resolve_release(win_hw)

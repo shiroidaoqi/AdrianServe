@@ -11,6 +11,7 @@ import {
 import { api, ApiError } from '@/api/client'
 import type {
   EngineInfo,
+  EngineInstallJob,
   LocalModelItem,
   ModelCatalogItem,
   ProposeTuningResponse,
@@ -20,6 +21,7 @@ import type {
 } from '@/api/types'
 import { BrandMark } from '@/components/BrandMark'
 import { CategoryIcon } from '@/components/CategoryIcons'
+import { EngineInstallProgress } from '@/components/EngineInstallProgress'
 import { CopySnippetButton, FitBadge, GlassSelect, StatusPill } from '@/components/GlassUIHelpers'
 import { GlassActionButton } from '@/components/liquid-glass/glass-action-button'
 import { GlassButton } from '@/components/liquid-glass/glass-button'
@@ -110,6 +112,67 @@ export function OnboardingWizard({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
+  // Live SSE listener so Step 3 inline engine installation updates smoothly in real time
+  useEffect(() => {
+    if (typeof EventSource === 'undefined') return
+    const es = new EventSource('./api/v1/events')
+    es.onmessage = (ev) => {
+      try {
+        const msg = JSON.parse(ev.data) as {
+          type?: string
+          engine_id?: string
+          status?: string
+        } & Partial<EngineInstallJob>
+        if (msg.type === 'engine_install' && msg.engine_id) {
+          const jobPatch: EngineInstallJob = {
+            id: msg.id,
+            kind: 'engine_install',
+            engine_id: msg.engine_id,
+            status: msg.status,
+            stage: msg.stage,
+            progress: msg.progress,
+            filename: msg.filename,
+            downloaded_bytes: msg.downloaded_bytes,
+            total_bytes: msg.total_bytes,
+            speed_bps: msg.speed_bps,
+            eta_seconds: msg.eta_seconds,
+            file_index: msg.file_index,
+            file_count: msg.file_count,
+            message: msg.message,
+            error: msg.error,
+          }
+          setEngines((prev) =>
+            prev.map((e) => (e.id === msg.engine_id ? { ...e, install_job: jobPatch } : e)),
+          )
+          if (msg.status === 'completed') {
+            toast.success(
+              fmtTemplate(t.models.installCompletedToast, { name: msg.engine_id }),
+            )
+            void refreshSetupData()
+          } else if (msg.status === 'failed') {
+            toast.error(msg.error || msg.message || 'Engine install failed')
+          }
+        }
+      } catch {
+        // ignore malformed SSE frame
+      }
+    }
+    return () => {
+      es.close()
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  const hasRunningInstall = engines.some((e) => e.install_job?.status === 'running')
+  useEffect(() => {
+    if (!hasRunningInstall) return
+    const timer = setInterval(() => {
+      void refreshSetupData()
+    }, 1500)
+    return () => clearInterval(timer)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hasRunningInstall])
+
   useEffect(() => {
     if (!selectedEngine) return
     let cancelled = false
@@ -141,14 +204,46 @@ export function OnboardingWizard({
 
   const handleInstallEngineInline = async (engineId: string) => {
     setInstallingEngine(engineId)
+    const optimisticJob: EngineInstallJob = {
+      kind: 'engine_install',
+      engine_id: engineId,
+      status: 'running',
+      stage: 'starting',
+      progress: 2,
+    }
+    setEngines((prev) =>
+      prev.map((e) => (e.id === engineId ? { ...e, install_job: optimisticJob } : e)),
+    )
     try {
-      await api.installEngine(engineId)
-      toast.success(`${engineId}: install started`)
-      setTimeout(() => {
-        void refreshSetupData()
-      }, 2500)
+      const res = await api.installEngine(engineId)
+      if (res.job) {
+        setEngines((prev) =>
+          prev.map((e) => (e.id === engineId ? { ...e, install_job: res.job } : e)),
+        )
+      }
+      const label = engines.find((e) => e.id === engineId)?.display_name ?? engineId
+      toast.success(fmtTemplate(t.models.installStartedToast, { name: label }))
     } catch (err) {
-      toast.error(err instanceof ApiError ? err.message : 'Engine install failed')
+      const msg = err instanceof ApiError ? err.message : 'Engine install failed'
+      setEngines((prev) =>
+        prev.map((e) =>
+          e.id === engineId
+            ? {
+                ...e,
+                install_job: {
+                  kind: 'engine_install',
+                  engine_id: engineId,
+                  status: 'failed',
+                  stage: 'failed',
+                  progress: 0,
+                  error: msg,
+                  message: msg,
+                },
+              }
+            : e,
+        ),
+      )
+      toast.error(msg)
     } finally {
       setInstallingEngine(null)
     }
@@ -501,9 +596,27 @@ export function OnboardingWizard({
               <div className="text-xs font-semibold tracking-wide text-slate-600 uppercase">
                 {t.onboarding.chooseEngine}
               </div>
-              <div className="grid max-h-60 gap-2.5 overflow-y-auto pr-1 sm:grid-cols-2">
+              {(() => {
+                const activeInstallEng = engines.find(
+                  (e) =>
+                    e.install_job &&
+                    (e.install_job.status === 'running' || e.install_job.status === 'failed'),
+                )
+                return activeInstallEng?.install_job ? (
+                  <EngineInstallProgress
+                    job={activeInstallEng.install_job}
+                    engineName={activeInstallEng.display_name}
+                    variant="banner"
+                  />
+                ) : null
+              })()}
+              <div className="grid max-h-80 gap-2.5 overflow-y-auto pr-1 sm:grid-cols-2">
                 {engines.map((eng) => {
                   const selected = selectedEngine === eng.id
+                  const engJob = eng.install_job
+                  const isInstalling = engJob?.status === 'running' || installingEngine === eng.id
+                  const installFailed = engJob?.status === 'failed'
+                  const pctLabel = Math.round(engJob?.progress ?? 0)
                   return (
                     <div
                       key={eng.id}
@@ -513,7 +626,9 @@ export function OnboardingWizard({
                       } ${
                         selected
                           ? 'border-[#0A84FF] bg-[#0A84FF]/8 ring-2 ring-[#0A84FF]/20'
-                          : 'border-white/70 bg-white/55 hover:bg-white/75'
+                          : isInstalling
+                            ? 'border-[#0A84FF]/30 bg-sky-50/45'
+                            : 'border-white/70 bg-white/55 hover:bg-white/75'
                       }`}
                     >
                       <div>
@@ -521,12 +636,34 @@ export function OnboardingWizard({
                           <span className="text-sm font-semibold text-slate-900">
                             {eng.display_name}
                           </span>
-                          <StatusPill tone={eng.installed ? 'emerald' : 'neutral'}>
-                            {eng.installed ? t.common.installed : t.common.notInstalled}
+                          <StatusPill
+                            tone={
+                              isInstalling
+                                ? 'blue'
+                                : installFailed
+                                  ? 'rose'
+                                  : eng.installed
+                                    ? 'emerald'
+                                    : 'neutral'
+                            }
+                          >
+                            {isInstalling
+                              ? fmtTemplate(t.models.installingBtn, { pct: pctLabel })
+                              : installFailed
+                                ? t.models.installStages.failed
+                                : eng.installed
+                                  ? t.common.installed
+                                  : t.common.notInstalled}
                           </StatusPill>
                         </div>
+                        {engJob &&
+                          (engJob.status === 'running' ||
+                            engJob.status === 'failed' ||
+                            (engJob.status === 'completed' && !eng.installed)) && (
+                            <EngineInstallProgress job={engJob} variant="card" />
+                          )}
                         {(eng.warning || eng.reason) && (
-                          <div className="mt-1 text-[11px] text-amber-700">
+                          <div className="mt-1.5 text-[11px] text-amber-700">
                             {eng.reason || eng.warning}
                           </div>
                         )}
@@ -535,13 +672,17 @@ export function OnboardingWizard({
                         <div className="mt-2.5 flex justify-end">
                           <GlassButton
                             size="sm"
-                            disabled={installingEngine === eng.id}
+                            disabled={isInstalling}
                             onClick={(e) => {
                               e.stopPropagation()
                               void handleInstallEngineInline(eng.id)
                             }}
                           >
-                            {installingEngine === eng.id ? t.common.loading : t.common.install}
+                            {isInstalling
+                              ? fmtTemplate(t.models.installingBtn, { pct: pctLabel })
+                              : installFailed
+                                ? t.models.retryInstallBtn
+                                : t.common.install}
                           </GlassButton>
                         </div>
                       )}

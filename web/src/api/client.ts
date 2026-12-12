@@ -3,6 +3,7 @@ import type {
   BenchmarkRun,
   BoostPreviewResponse,
   DownloadsResponse,
+  EngineInstallJob,
   EnginesResponse,
   InspectResponse,
   IntegrationsResponse,
@@ -128,7 +129,12 @@ export const api = {
       },
     ),
   installEngine: (id: string) =>
-    request<{ ok: boolean; job_id?: string }>(`/engines/${encodeURIComponent(id)}/install`, {
+    request<{
+      ok: boolean
+      job_id?: string
+      already_running?: boolean
+      job?: EngineInstallJob
+    }>(`/engines/${encodeURIComponent(id)}/install`, {
       method: 'POST',
       body: JSON.stringify({}),
     }),
